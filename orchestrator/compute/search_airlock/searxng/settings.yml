@@ -1,0 +1,59 @@
+# SearXNG — HARDENED config for the ALIS sealed search airlock (deployment stand-up).
+# This instance is a CONFINED COMPONENT behind the airlock + nftables egress firewall:
+#   - bound to LOCALHOST only (the airlock reaches it; it is NOT exposed on the network);
+#   - no telemetry/metrics, no public stats;
+#   - NO image proxy / NO result-page sub-resource fetching (anti-SSRF/exfil);
+#   - a small, deliberate engine set (no unnecessary engines/features).
+# SearXNG's OWN outbound (engine fetches) is forced through searxng-egress-firewall.nft
+# (public-only; cannot reach loopback/RFC1918/link-local/tailnet 100.64-10/internal ports).
+
+general:
+  debug: false
+  instance_name: "ALIS Search"
+  privacypolicy_url: false
+  contact_url: false
+  enable_metrics: false          # no telemetry/metrics
+
+server:
+  # Bind LOCALHOST only — the airlock is the ONLY thing that reaches SearXNG. Never 0.0.0.0.
+  bind_address: "127.0.0.1"
+  port: 8888
+  secret_key: "FILL_AT_DEPLOY"   # generate a strong secret at deploy; never commit a real one
+  limiter: true                  # basic rate-limiting on the instance itself
+  public_instance: false
+  image_proxy: false             # CRITICAL: do NOT proxy/fetch result images (no sub-resource load)
+  method: "GET"
+
+ui:
+  static_use_hash: true
+  infinite_scroll: false
+  # JSON API is what the airlock uses; the HTML UI is irrelevant here.
+
+search:
+  safe_search: 1
+  autocomplete: ""               # no autocomplete callouts
+  default_lang: "en"
+  formats:
+    - json                       # the airlock consumes JSON ONLY (no html/csv/rss surface)
+
+# Outgoing fetch settings — SearXNG → engines. The nftables firewall is the hard control;
+# these are belt-and-suspenders (bounded timeouts/pool; no proxies that could bypass the firewall).
+outgoing:
+  request_timeout: 5.0
+  max_request_timeout: 10.0
+  pool_connections: 10
+  pool_maxsize: 10
+  enable_http2: true
+
+# A small, deliberate engine set (general web). Trim/extend at deploy. NO engines that need
+# credentials/API keys (no third-party account = no third-party query log).
+engines:
+  - name: duckduckgo
+    disabled: false
+  - name: brave
+    disabled: false
+  - name: wikipedia
+    disabled: false
+  - name: bing
+    disabled: true               # enable deliberately if wanted
+  # All other engines remain at their SearXNG defaults but the instance is JSON-only + localhost-only.

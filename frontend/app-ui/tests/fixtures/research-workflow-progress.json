@@ -1,0 +1,58 @@
+{
+  "comment": "Serialized researcher_agent._checkpoint: progress.workflow is WorkflowTrace.public(). Control-plane _publish_progress may still overwrite steps with {label: job}. percent and data.final are traps — the UI must not invent completion or show private recovery blobs.",
+  "stage": "executing",
+  "note": "Running researcher.",
+  "percent": 47,
+  "events": [
+    { "stage": "routing", "note": "Selecting the task and model." },
+    { "stage": "executing", "note": "Running researcher." },
+    { "stage": "workflow", "workflow": "research:j1", "state": "waiting_approval" }
+  ],
+  "steps": [{ "label": "job", "state": "executing" }],
+  "workflow": {
+    "id": "research:j1",
+    "state": "waiting_approval",
+    "steps": [
+      {
+        "id": "plan",
+        "label": "Plan research questions",
+        "depends_on": [],
+        "state": "completed",
+        "attempts": 1,
+        "outcome": "3 research step(s) planned",
+        "receipt": "a1b2c3d4e5f6a1b2c3d4e5f6"
+      },
+      {
+        "id": "research-1",
+        "label": "Retrieve and assess source evidence",
+        "depends_on": ["plan"],
+        "state": "completed",
+        "attempts": 1,
+        "outcome": "found 1 passage"
+      },
+      {
+        "id": "research-2",
+        "label": "Retrieve and assess source evidence",
+        "depends_on": ["plan"],
+        "state": "waiting_approval",
+        "attempts": 2,
+        "outcome": "approval required: confirm the second source"
+      },
+      {
+        "id": "synthesis",
+        "label": "Synthesize supported findings",
+        "depends_on": ["research-1", "research-2"],
+        "state": "pending",
+        "attempts": 0
+      }
+    ],
+    "data": {
+      "planned": ["What is the stair rise?", "How tall is the guardrail?"],
+      "tools": [
+        { "name": "corpus_search", "state": "completed", "passage_count": 1, "duration_ms": 12.0 },
+        { "name": "source_compare", "state": "pending" }
+      ],
+      "final": { "reasoning": "should never appear on screen" }
+    }
+  }
+}

@@ -1,0 +1,195 @@
+environment: spark
+
+# READ-ONLY source boundary. Layer 2 = code confinement via
+# app.security.resolve_source_path; Layer 1 = OS read-only mount on this path (writes -> EROFS).
+# PROD: repoint at the 2TB drive / share mounted READ-ONLY. Never a read-write path a job can target.
+source_root: "/mnt/source-data/corpus"
+
+model_endpoint: "http://localhost:11434/v1"
+model_name: "qwen3:30b-a3b-instruct-2507-q8_0"
+model_no_think: false
+model_min_max_tokens: 512
+
+# --- per-tier routing (resolve_tier reads model_tiers FIRST). TWO serving stacks:
+#     heavy -> vLLM Nemotron 120B NVFP4 (:8000);  everyday/vision -> Ollama (:11434).
+#     model strings read from the live services, not guessed. ---
+model_tiers:
+  heavy:
+    # PRODUCTION: heavy tier runs on Ollama qwen3-30b (Nemotron/vLLM standup deferred).
+    # Re-point endpoint/model to http://localhost:8000/v1 + nvidia/nemotron-3-super when vLLM is up.
+    endpoint: "http://localhost:11434/v1"
+    model: "qwen3:30b-a3b-instruct-2507-q8_0"
+  everyday:
+    # Everyday/general_assist = Ollama qwen3-30b (models.yaml: retrieval/everyday tier).
+    # Plain Ollama, no :8000 primary, no residency probe -> reliable, no fallback race.
+    endpoint: "http://localhost:11434/v1"
+    model: "qwen3:30b-a3b-instruct-2507-q8_0"
+  vision:
+    endpoint: "http://localhost:11434/v1"
+    model: "qwen3-vl:32b-instruct-q8_0"
+
+
+# --- Blind-page (image-only sheet) reading ---
+# Default backend is Nemotron-Parse (served on :8100): a small (3.6 GB) OCR+layout model that
+# RECOVERS the text layer of a plotted/scanned sheet. The parser then reads that text with its
+# normal never-fabricate extractors (method=vision) and keeps it as raw_text. This is the path to
+# the image-only ~76% of the archive. qwen3vl (below) stays selectable by flipping vision_backend.
+vision_backend: "nemotron_parse"
+parse_endpoint: "http://localhost:8100"
+# Tiling (measured: a whole-sheet render loses the small title-block text on E-size sheets; the
+# title block lives on the right OR bottom edge, so both strips are read + the whole).
+parse_edge_strip_frac: 0.22          # fraction of the long edge taken as each title-block strip
+parse_whole_long_edge_px: 1600       # whole-sheet crop is downscaled toward this before /parse
+parse_strip_long_edge_px: 2700       # edge-strip crops downscaled toward this
+parse_timeout_s: 240
+# Crop-first title-block stage. The edge strips above still share a downscale budget
+# with the full sheet edge, so small corner title-block text loses resolution. These add an EXPLICIT
+# title-block corner crop read at (near-)native resolution — the resolution fix (86-95% in the
+# literature vs. OCR-ing a downscaled full sheet). Default: the single bottom-right corner (dominant
+# title-block location) => ONE extra /parse call per blind page. Set parse_titleblock_corners: []
+# to disable, or e.g. ["br","bl"] for sheets whose block sits bottom-left. Never fabricates — it only
+# feeds cleaner pixels to the same OCR + same never-fabricate extractors.
+parse_titleblock_corners: ["br"]     # which corners to crop: br|bl|tr|tl (empty list disables)
+parse_titleblock_frac_x: 0.33        # corner width  as a fraction of the sheet width
+parse_titleblock_frac_y: 0.46        # corner height as a fraction of the sheet height
+parse_titleblock_long_edge_px: 3200  # corner downscaled ONLY if it exceeds this (kept high => native)
+# Blind-page raster resolution: rendered big enough that title-block text survives the strip crop.
+vision_render_long_edge_px: 6000
+vision_render_max_zoom: 6.0
+
+# Blind-page DETECTION: route low-text pages to vision when they have raster OR vector content.
+# A vector-only sheet (plotted/exported, text-as-curves: no text layer, no raster image) otherwise
+# falls through BOTH the text and blind paths and is silently dropped. On (default) it surfaces for
+# review instead of vanishing (~68 such pages in this corpus). min_paths ignores incidental strokes
+# (a border rectangle) so only real linework triggers it.
+vision_blind_include_vector: true
+vision_blind_vector_min_paths: 50
+
+# qwen3vl fallback backend (Ollama-served Qwen3-VL); used when vision_backend: qwen3vl.
+vision_model_endpoint: "http://localhost:11434/v1"
+vision_model_name: "qwen3-vl:32b-instruct-q8_0"
+
+embedding_endpoint: "http://localhost:11434/v1"
+embedding_model: "nomic-embed-text:latest"
+embedding_backend: "openai_compat"   # embedder seam (kind "embedding"); nomic is OpenAI-compat
+# EMBEDDING-DIM SAFETY NET (pluggability design). nomic-embed-text outputs 768; the Qdrant
+# collection was built at 768. If you swap the embedding model to a different dimension you MUST
+# recreate the collection at that dim (re-ingest) AND update embedding_dim — the orchestrator
+# asserts these match at startup and FAILS LOUD on a proven mismatch (a mismatch would make
+# retrieval silently wrong). See app/rag/embedding.py and docs/ADD-A-BACKEND.md.
+embedding_dim: 768
+
+vector_store_url: "http://localhost:6333"
+vector_store_backend: "qdrant"    # live Qdrant (container stack)
+vector_store_collection: "alis_kb"   # collection the dim-guard checks (ingest default)
+# RAG relevance floor (cosine). Below this = NO match -> grounding layer REFUSES rather than
+# surfacing weak chunks (never-fabricate). Measured on nomic-embed: on-topic ~0.62-0.69,
+# off-topic ~0.44-0.52; 0.55 separates them. Tune with held-out queries as the corpus grows.
+rag_min_score: 0.55
+
+queue_url: "redis://localhost:6379"
+queue_backend: "redis"            # live Redis (container stack)
+# Do not drain historical queue evidence during installation. Enable only in a
+# separately approved maintenance window after queue inspection.
+queue_runner_enabled: false
+queue_runner_poll_s: 0.5
+# At most four interactive claims in a row while heavy work is waiting. This keeps
+# conversation latency responsive without starving the heavy lane indefinitely.
+interactive_burst: 4
+# Terminal job artifacts are recoverable after an orchestrator restart, then expire automatically.
+result_retention_s: 1209600        # 14 days; align with upload session retention
+
+paths:
+  incoming: "data/incoming"
+  processed: "data/processed"
+  seed_staging: "data/seed_staging"
+  knowledge_base: "knowledge_base"
+  logs: "logs"
+
+# Off by default. When enabled, a deliberate escalation may reach this one external LLM endpoint.
+airlock:
+  enabled: false
+  allowlist_endpoint: ""
+  spend_cap_usd: 0
+
+# Extra task-agent modules, as dotted names importable from the service's sys.path. Paths aren't accepted, and
+# nothing outside this list and app/agents/tasks/ is imported. See docs/EXTENDING.md.
+agent_modules: []
+
+# A deployment's own checklists, as JSON or YAML files beside the shipped example in config/checklists/.
+# Real checklists are deployment data, so keep this directory untracked. Relative paths start at this
+# project's root; config/checklists.local/ is already ignored by git. Empty means only the example.
+checklists_dir: ""
+
+secrets_path: "~/.alis-secrets/secrets.env"
+
+# BFF<->orchestrator service boundary (app/auth/). SERVICE auth, not user auth — users
+# authenticate to the BFF on the front-end PC (alis-frontend/docs/AUTH.md); this only proves
+# the caller of :8200 IS that BFF. The token itself lives in secrets_path above (ALIS_ORCH_TOKEN),
+# generated by scripts/gen_service_token.py. Fail-closed: no token -> the server refuses to start.
+# Limits are in-memory sliding windows (no external store, no egress). See docs/SERVICE-AUTH.md.
+service_auth:
+  auth_fail_max: 5           # failed auths per IP per window -> then 429
+  auth_fail_window_s: 900
+  job_submit_max: 30         # POST /jobs per IP per window — the runaway guard (enqueues GPU work)
+  job_submit_window_s: 60
+  read_max: 600              # status/result polling — generous ON PURPOSE; the BFF polls to terminal
+  read_window_s: 60
+  health_max: 60
+  health_window_s: 60
+
+# Live document upload (app/uploads, docs/WORKFLOWS.md). Each session gets its own collection; nothing
+# reaches vector_store_collection. These are the code defaults, listed here to tune.
+upload:
+  max_bytes: 5368709120            # one file, 5 GiB
+  disk_reserve_bytes: 21474836480  # refuse an upload that would leave under 20 GiB free
+  max_pages: 2000
+  dxf_max_items: 1000              # DXF items kept per type, per layout. Totals keep counting past it
+  retain_days: 14                  # idle sessions are dropped after this unless retained
+  resumable_chunk_bytes: 33554432  # the largest chunk a chunked upload may send, 32 MiB
+  resumable_idle_days: 3           # a partial chunked upload untouched this long is removed
+  extract_workers: 0               # sheet-reading processes. 0 = one per CPU minus two, at most 8
+  ocr_workers: 1                   # Nemotron-Parse serves one model on one GPU
+  curated_reference_k: 3           # curated passages added beside the session's own
+  vllm_guard_endpoint: "http://localhost:8000/v1"  # OCR waits while the heavy model answers here
+  vllm_guard_wait_s: 900
+
+# Rendering backend. `rendering_backend` is the CANONICAL key (make_image_backend reads it
+# first); `image_backend` is kept only as the legacy alias. flux == FLUX.1 Kontext via ComfyUI.
+# WIRING ONLY — FLUX.1 is non-commercial; NO client-facing render until a commercial
+# license is procured. Reachability config, not an authorization.
+# Image Refinement is on hold until FLUX.1 Kontext's commercial licence is in place. While this is false it's
+# absent from the UI, and its jobs are refused. To bring it back: set this true, start the ComfyUI service
+# (compute/comfyui/setup.md), and restart the orchestrator.
+image_refinement_enabled: false
+# Where the archive's files are, read-only, so "what's newest" can come from the files themselves. Unset, that's left out.
+# corpus_root: /path/to/corpus
+# The services the admin console may read logs from and restart on this node: key -> systemd unit.
+ops_units:
+  orchestrator: "alis-orchestrator"
+  ocr: "alis-parse"
+  models: "ollama"
+rendering_backend: "flux"     # canonical selector -> ComfyUIImageBackend (FLUX.1 Kontext)
+image_backend: "comfyui"      # legacy alias, still honoured; superseded by rendering_backend above
+comfyui_endpoint: "http://localhost:8188"  # local on Spark (ComfyUI default port)
+
+# Web-search airlock (SECOND egress) — built to docs/WEB-SEARCH-SECURITY.md.
+# OFF by default (admin-enable). Backend = third-party snippet API + NO-LOG
+# enterprise provider, named here as the 2nd trusted egress; our own forward proxy
+# in front (the agent holds NO provider credential — the proxy does).
+search_airlock:
+  enabled: false                       # admin-enable only; model never opens it
+  # BACKEND = self-hosted SearXNG on the Spark (free, ZERO third-party query disclosure), confined
+  # behind this airlock + searxng-egress-firewall.nft. The agent reaches ONLY the local SearXNG
+  # (LocalEndpointGuard); SearXNG's own web egress is public-only (PublicEgressGuard / nftables).
+  provider: "searxng"                  # 'searxng' | 'placeholder' (snippet-API seam, back-compat)
+  searxng_url: "http://127.0.0.1:8888" # LOCAL SearXNG instance (deploy-time; localhost-only)
+  provider_host: "FILL_AT_DEPLOY"      # (unused for searxng; kept for the placeholder seam)
+  allow_hosts: []                      # optional extra allowlisted hosts (proxy/provider)
+  # provider credential is read from secrets (NOT here, NOT by the agent); proxy injects it
+  caps:
+    max_query_chars: 256
+    max_fetches_per_query: 3
+    per_session_budget: 15
+    per_day_budget: 100
+    spend_cap_usd: 5

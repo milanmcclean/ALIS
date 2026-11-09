@@ -1,0 +1,279 @@
+# ALIS
+
+**Agentic Local Inference Substrate.** A self-hosted document intelligence stack, built from these capabilities:
+
+- **Grounded retrieval** over a private corpus: vector search with a relevance floor, and refusal when nothing clears it.
+- **Multimodal document understanding:** a text layer first, OCR and layout models for scanned or vector-only sheets, DXF entities and measures, and structured field extraction.
+- **Streaming large-file ingestion** with per-sheet processing and per-session isolation: a multi-gigabyte file is spooled without buffering and becomes searchable one sheet at a time.
+- **A Reasoner → Researcher → Executor agent pipeline** with deterministic orchestration around it.
+- **On-prem multi-model serving:** Ollama and vLLM behind one OpenAI-compatible routing table, on a single GPU with a shared memory pool.
+- **Provenance and never-fabricate generation:** every value carries its source, confidence, and verification state, and an unreadable input is reported, not guessed.
+- **Plan review:** rules and a verified vision read flag possible problems on an uploaded plan, each marked where it is on an annotated copy, with a written list. Always for a person to check, never a ruling.
+- **Answers about the system itself,** such as which models are loaded, what's in the archive, and what was uploaded last, from its real state rather than the documents.
+- **Per-user isolation:** each person's conversations, settings, connected accounts, model choice, and encrypted secrets are theirs alone.
+- **A fail-closed trust boundary:** bearer token plus host-scoped firewall, a loopback-only backend, read-only source mounts, and scoped sudo.
+
+Nothing leaves the machines it runs on. Example modules such as checklist checking sit on top of these capabilities and can be replaced.
+
+```mermaid
+flowchart LR
+    subgraph WS["Client workstation"]
+        SHELL["Native shell or browser"]
+    end
+    subgraph FE["Front-end host · Windows + WSL2"]
+        UI["React UI · :5174"]
+        BFF["BFF · 127.0.0.1:8250<br/>accounts, history, sign-off"]
+    end
+    subgraph CN["Compute node · NVIDIA DGX Spark"]
+        ORCH["Orchestrator · :8200<br/>jobs, ingestion, agents"]
+        AGENTS["Agent pipeline<br/>Reasoner → Researcher → Executor"]
+        PARSER["Parse stack<br/>text layer, OCR, DXF"]
+        LLM["LLM tiers<br/>Ollama · vLLM"]
+        OCR["Nemotron-Parse · :8100"]
+        REDIS[("Redis<br/>job state, ingest lane")]
+        KB[("Qdrant<br/>curated collection")]
+        SESS[("Qdrant<br/>session collections")]
+        SRC[/"Source files<br/>read-only mount"/]
+    end
+    SHELL -->|LAN| UI
+    UI -->|/api| BFF
+    BFF -->|"bearer token, one allowed host"| ORCH
+    ORCH --> REDIS
+    ORCH --> AGENTS
+    ORCH -->|"streamed ingest"| PARSER
+    AGENTS --> LLM
+    AGENTS -->|read only| KB
+    AGENTS --> SESS
+    PARSER --> OCR
+    PARSER --> SESS
+    SRC -.->|"curated ingest, run deliberately"| KB
+```
+
+![Streaming ingestion in the UI: sheets appear as they are read, on a fictional sample document set](docs/images/ingestion.png)
+
+*A fictional sample document set mid-ingestion. Sheets appear as they're read, and the session can be queried before the file finishes.*
+
+## System at a glance
+
+Recorded at hardware commissioning. Installed models load on demand; they are not implied resident.
+
+| Layer | Spec |
+|---|---|
+| Hardware | NVIDIA DGX Spark: GB10 (Grace-Blackwell) GPU, driver 580.159.03, CUDA 13.0 |
+| CPU | 20 cores, ARM64: 10 Cortex-X925 at up to 3.9 GHz and 10 Cortex-A725 at up to 2.8 GHz, 24 MiB L3 |
+| Memory | 121.7 GiB unified, shared by CPU and GPU, plus 16 GiB swap |
+| Storage, OS | 3.7 TB NVMe. Ubuntu 24.04.4, kernel 6.17 (aarch64) |
+| Serving | Ollama 0.32 on :11434. vLLM on :8000, one process per model, when stood up. Nemotron-Parse under PyTorch on :8100 |
+| Vector store | Qdrant 1.13.6 in Docker, 127.0.0.1:6333. 768-dimension cosine |
+| Queue and job state | Redis 7 in Docker, 127.0.0.1:6379, append-only persistence |
+| API | Python 3.12, FastAPI 0.138, Uvicorn 0.49, Pydantic 2.13 on :8200 |
+| Parsing | PyMuPDF 1.27, pdfplumber 0.11, ezdxf 1.4 |
+| Front end | React 18, TypeScript, Vite 5, Tailwind 3 on :5174; FastAPI, SQLite, bcrypt, httpx on 127.0.0.1:8250 |
+| Native shell | Tauri 2 (Rust, WebView2). Bundles no UI: it opens a window on the served one |
+| Test and CI | 100 suites in `./build.sh` without GPU. Suites that need disposable Redis/Qdrant skip unless `--qualify`. `./build.sh --live` adds 4 owner-gated live-service suites. gitleaks, Playwright |
+
+## Models and routing
+
+| Model | Role | Parameters | Quantization | Context | Tier | Serving | Size | State |
+|---|---|---|---|---|---|---|---|---|
+| Qwen3 30B A3B Instruct (MoE) | Planning, Q&A, drafting | 30.5B | Q8_0 | 262,144 | `everyday`, and `heavy` until vLLM is up | Ollama | 32 GB | Installed; load on demand |
+| Qwen3-VL 32B Instruct | Plan review's vision read; any user may choose it to answer | 33.4B | Q8_0 | 262,144 | `vision` | Ollama | 35 GB | Installed; load on demand. Also the OCR alternative, selected by `vision_backend: qwen3vl` |
+| nomic-embed-text v1.5 | Embeddings, 768-d | 137M | F16 | 2,048 | none | Ollama | 274 MB | Installed; load on demand |
+| NVIDIA Nemotron-Parse v1.1 | OCR and layout | n/a | bfloat16 | n/a | default `vision_backend` | PyTorch, `serve.py` | 3.6 GB | Installed; load on demand |
+| NVIDIA Nemotron 3 Super 120B-A12B | Heavy reasoning | 120B total, 12B active | NVFP4 | 262,144 | `heavy` | vLLM | 80 GB | Historical run on this hardware, then stopped. Not a current serving proof |
+| FLUX.1 Kontext [dev] | Image refinement | n/a | n/a | n/a | `image` | ComfyUI, on demand | n/a | On hold behind `image_refinement_enabled`. Needs a commercial licence |
+
+Each user picks which installed model answers them, from a label under the message box, within what the admin allows and what fits in memory. A switch shows how long the load took, and the model that answered is named in each answer's provenance.
+
+All LLM traffic uses the OpenAI-compatible API, so moving between Ollama and vLLM is a config change. Each application has a fixed tier, and a Reasoner step can escalate to `heavy` on reasoning-heavy wording or length. `resolve_tier` (`app/agents/core/base.py`) maps a tier to an endpoint:
+
+```python
+overrides = cfg.get("model_tiers") or {}
+if t in overrides:
+    o = overrides[t]
+    if o.get("fallback_endpoint") or o.get("fallback_model"):
+        if resident is True:                      # vllm_resident() probed the primary
+            return o["endpoint"], o["model"]
+        return o.get("fallback_endpoint", o["endpoint"]), o.get("fallback_model", o["model"])
+    return o["endpoint"], o["model"]
+```
+
+An unknown or negative residency falls back, so an indeterminate probe can never select the heavy model.
+
+### The vLLM-versus-ingest memory constraint
+
+**Heavy model work or OCR ingest, never both.** CPU and GPU share one pool. Memory figures below are from hardware commissioning, not a current serving measurement:
+
+| Load | Memory |
+|---|---|
+| Nemotron 120B weights alone | 75 GiB |
+| vLLM serving it | about 92.5 GiB |
+| vLLM with an idle Nemotron-Parse | about 100 GiB |
+| Qwen3 30B, Qwen3-VL 32B on Ollama | 32 GB, 35 GB |
+
+Running vLLM, a full ingest, and a measurement sweep together ended in `NV_ERR_NO_MEMORY`. The ingestion path enforces the rule: before each scanned sheet it probes the heavy endpoint, holds while anything answers, and after a timeout reports the sheet as `deferred`, not read. Text-layer sheets continue, since they only need the small embedder. Batch ingest scripts don't check, and that's on the operator. [docs/MODELS.md](docs/MODELS.md) has the detail.
+
+## Streaming ingestion
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant UI as UI (XHR)
+    participant B as BFF :8250
+    participant O as Orchestrator :8200
+    participant W as Ingest worker
+    participant Q as Session collection
+    participant K as Curated collection
+
+    U->>UI: Drop a file
+    UI->>B: POST /api/uploads, file as the raw body
+    B->>B: Check session, type, first bytes, size
+    B->>O: POST /uploads, stream, service token
+    O->>O: Spool to disk with a running SHA-256
+    O-->>B: 202 job id, checksum
+    B->>B: Compare with its own checksum
+    B-->>UI: Job id, conversation id
+    O->>W: Ingest lane (Redis)
+    loop Each sheet, text layers first
+        W->>W: Extract in a worker process, or OCR
+        W->>Q: Embed and upsert
+        UI->>B: GET /api/jobs/id/status
+        B->>O: Status
+        O-->>UI: Sheets read so far
+    end
+    U->>UI: Ask a question
+    UI->>B: POST /api/jobs in the same conversation
+    B->>O: Job with session_id
+    O->>Q: Search
+    O->>K: Search, read only, as reference
+    O-->>UI: Answer, citations by scope, partial note if still reading
+```
+
+- **Transport.** The browser streams the `File` by XHR, Vite's proxy and the BFF's `httpx` pass chunks through, and the orchestrator writes them to `<spool>/<session>/<upload>/<name>.part`. A 1.1 GB file ran over 7 minutes with the BFF flat at 52 MB. Node's 300-second `requestTimeout` is turned off in `vite.config.ts`, because it would otherwise cut long transfers.
+- **Large files.** Above 256 MiB the UI sends 32 MiB chunks instead (`/api/uploads/resumable`), each with its own SHA-256. A failed chunk retries with backoff, and selecting the same file after a reload continues it. The orchestrator keeps its state in a manifest beside the `.part` file, so an upload survives a restart, and completing it joins the path above. A 220 MB file was sent through a simulated 6 MB/s link that kept cutting out, with the checksum matching and the server's memory flat. It hasn't run on the real office network or from a real browser. [docs/WORKFLOWS.md](docs/WORKFLOWS.md) has the protocol and the limits.
+- **Rules.** A 5 GiB cap is enforced mid-stream. Types are allowlisted by extension and first bytes. 20 GiB must stay free. Both ends compute SHA-256 and compare. A refused upload leaves nothing behind, and the job id returns as soon as the last byte is on disk.
+- **Job.** A dedicated Redis lane (`alis:jobs:ingest`) has one consumer thread, so one file at a time competes for the GPU. A claimed job moves to an active list and survives a restart. Point ids are deterministic, so a re-run is idempotent. Progress reuses the job-status route.
+- **Per sheet.** PyMuPDF doesn't support threads, so text extraction runs in a spawned process pool (up to 8 workers), which also contains a crash from a malformed file. Text sheets index first. Scanned sheets follow through OCR, one at a time by default. One bad page is reported unread and doesn't fail the set.
+- **Session isolation.** Each conversation gets its own collection, `alis_session_<id>`. Upload code can't name the curated collection. Answers search the session first, then take up to 3 curated passages as reference, and citations mark the scope. An automated test digests every curated point, including vectors, before and after.
+- **Lifecycle.** Sessions are dropped on conversation delete, or after 14 idle days unless retained. Nothing merges into the curated collection automatically.
+
+On the compute node, a 5-sheet sample with one scanned sheet was searchable in 2.5 seconds and finished in 6.8, with the OCR model already loaded. A set of hundreds of sheets hasn't been timed yet.
+
+## Parse stack
+
+| Stage | Component | Behavior |
+|---|---|---|
+| Text layer | PyMuPDF, with a pdfplumber cross-check | Used when a page has at least 15 characters |
+| Blind-page detection | `extract.py`, `extract_worker.py` | Low text plus a raster image or at least 50 vector paths routes to vision, so text-as-curves pages aren't dropped |
+| OCR | Nemotron-Parse v1.1, `vision.py` | Renders up to 6000 px and reads the whole page, edge strips, and a near-native corner crop, because a downscaled full page loses small text |
+| Vision alternative | Qwen3-VL 32B | Selected by `vision_backend: qwen3vl` |
+| Field extraction | Label patterns in `extract.py` | Header fields, areas, and callouts over text or OCR. A field is set only on a real match. A deployment can add patterns through `config/extraction_labels.local.yaml` |
+| DXF | ezdxf, `app/uploads/dxf.py` | Per layout: stated units, extents, layer and type counts, positioned text, dimensions, block inserts with attributes, closed polyline areas and perimeters, and line, arc, and circle totals by layer. Nothing interprets what the geometry means, and external references and block contents aren't read. Limits are in [docs/PARSING.md](docs/PARSING.md#dxf) |
+| DWG | Spooled, reported unread | No converter is installed on the compute node. Convert to DXF or PDF first. The ODA File Converter is the intended step, and it isn't wired in |
+
+## Agents and provenance
+
+`solve()` runs a plan through three agents, and the orchestrator around them is deterministic: it picks the agent and the retriever, runs it, and records the status.
+
+| Agent | Does | Never does |
+|---|---|---|
+| **Reasoner** | Breaks a goal into typed, tier-assigned steps by rule | Substitute a generic plan when the model fails |
+| **Researcher** | Retrieves passages with provenance | Invent a citation. No hits means no passages, and review |
+| **Executor** | Produces output from the passages it was given | Ship a truncated or empty answer as finished |
+
+Every extracted or retrieved value is a `ProvenancedValue`: the value plus method, confidence, source, and a verification state that starts `unverified`. Only a person changes that state, and sign-off is bound to a hash of the exact bytes reviewed. [docs/PIPELINE.md](docs/PIPELINE.md) lists what each task agent does and which are stubs.
+
+## Security boundary
+
+| Boundary | Mechanism |
+|---|---|
+| Network to orchestrator | nftables admits :8200 only from one host, on a dedicated unit the service `Requires`, so it can't start without the firewall |
+| Caller to orchestrator | An app-wide FastAPI dependency checks a 256-bit bearer token on every route, including `/health`, with constant-time comparison. No token configured means the server refuses to start. Failures log a fingerprint, never the token |
+| Schema routes | `/docs`, `/redoc`, and `/openapi.json` are off unless `ALIS_DEBUG=1` |
+| User to BFF | Roster-gated sign-up, bcrypt, server-side role checks, and per-user ownership of jobs and uploads |
+| BFF exposure | Bound to loopback. Reached only through the UI's proxy |
+| Source files | Read-only OS mount plus `resolve_source_path` realpath confinement, with no bypass flag |
+| Uploaded files | Confined spool paths, type checks, and parsing in separate processes |
+| Privilege | Scoped sudoers rules for named units. The admin console has no path from a request to a shell |
+| Egress | None by default |
+
+[SECURITY.md](SECURITY.md) has the full model and the known gaps.
+
+## Verification
+
+| Component | Status |
+|---|---|
+| Orchestrator, parser, agents, retrieval | Prior hardware commissioning with real models and a real document set. Offline `./build.sh` covers parser, agents, and retrieval. Hardware/model gates G1–G5 have not been re-run |
+| Ingestion, OCR, embedding, grounded query | Prior throwaway-copy run on the target hardware, with the curated index proven unchanged by digest. Not a current OCR-job or embedding-job pass |
+| Browser to BFF to orchestrator | Prior tunnel run through the front-end host's UI and BFF: sign-in, capabilities, plan review, model switching, and the admin console. Automated BFF two-user owner-scoping exists; that is not complete multi-user security acceptance |
+| Security negatives | Automated, with a real server and real HTTP where it matters |
+| **Front-end host deployment** | **Installed and started on the target WSL2/Ubuntu 26.04 host**, with an existing account database migrated. **Not yet validated** over the office LAN or end to end |
+| **Native shell** | Installer builds; **not yet verified** on a client workstation |
+| **Windows scripts** | The LAN script's mirrored networking and boot task have run on the target; the result is **not yet validated from a second PC**. The install launcher, portproxy path, and client scripts have **never yet run** |
+| Web-search airlock | Pipeline tested. **Not offered in the app:** its route returns canned placeholder text, so the UI doesn't show it |
+| Output quality | **Not yet judged by a domain reviewer** on the current model tier |
+| Job queue, cancel, crash recovery | Claim-generation fencing is in this source. Independently tested: the previous live-claim stall duplicate (LEASE-1), upload-strand, and claim-strand cases pass on disposable Redis. Execution is at-least-once. An interruption of 15 seconds or more can let a stale generation and a current generation both run side effects; only the current generation persists. Background queue runner remains off. Production installation of this source is not completed |
+| Hardware/model gates G1–G5 | Not completed on current production: G1 a Qwen3 30B answer, G2 a Qwen3-VL sheet read, G3 Nemotron-Parse OCR of a synthetic PDF, G4 embedding a disposable corpus, G5 starting Nemotron 120B on vLLM. Chat models are not implied resident, and vLLM is not a current serving proof |
+
+## Build
+
+Python 3.12+, [uv](https://docs.astral.sh/uv/), and Node 22.18+ (CI and the deployment kit use Node 26).
+
+```bash
+git clone <your-private-remote> alis && cd alis
+./build.sh            # offline: no GPU or services needed
+./build.sh --live     # adds the suites that need a model endpoint, Qdrant, and Redis
+```
+
+Settings come from `config/config.<env>.yaml`, selected by `ALIS_CONFIG`. Tracked values are placeholders. Per-deployment names, addresses, and branding belong in an untracked `deploy.config` and `config/deploy.yaml`; see [deploy.config.example](deploy.config.example). Secrets live outside the tree, in `~/.alis-secrets/secrets.env` (mode 0600).
+
+## Package and install
+
+| Artifact | Command | Build on |
+|---|---|---|
+| Desktop shell installer (MSI) | `cd frontend/app-ui && npm install && npm run tauri icon src-tauri/icons/icon-source.png && npm run tauri:build` | Windows, with Rust, the Microsoft C++ Build Tools, and WebView2 |
+| Front-end offline kit | `frontend/deploy/offline-install/stage-frontend-assets.sh`, then `check-frontend-assets.sh` | x86-64 Linux or WSL2 |
+| Orchestrator | `orchestrator/deploy/redeploy-orchestrator.sh`, from a `git archive` of this repository. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#redeploying-the-orchestrator) | The compute node |
+
+[INSTALLATION.md](INSTALLATION.md) installs them in order.
+
+## Documentation
+
+| Read this | For |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, data flow, state ownership |
+| [docs/WORKFLOWS.md](docs/WORKFLOWS.md) | Corpus query and ingestion flows, shells, serve scripts |
+| [docs/PIPELINE.md](docs/PIPELINE.md) | The agent pipeline and each task agent's state |
+| [docs/MODELS.md](docs/MODELS.md) | Every model, routing, the memory constraint |
+| [docs/PARSING.md](docs/PARSING.md) | Reading a sheet, curated ingest, exclusions |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Three-tier topology, redeploy |
+| [docs/EXTENDING.md](docs/EXTENDING.md) | Plug-in points and what still needs wiring |
+| [SECURITY.md](SECURITY.md) | Trust boundaries and hardening |
+| [INSTALLATION.md](INSTALLATION.md) | Installing, in order, with the firewall and privilege hardening |
+| [COMPATIBILITY.md](COMPATIBILITY.md) | The versions this has run on, and what hasn't been tried |
+| [docs/ADD-A-BACKEND.md](docs/ADD-A-BACKEND.md), [docs/SERVICE-AUTH.md](docs/SERVICE-AUTH.md), [docs/AUTH.md](docs/AUTH.md), [docs/ADMIN.md](docs/ADMIN.md), [docs/READ-ONLY-SOURCE.md](docs/READ-ONLY-SOURCE.md), [docs/WEB-SEARCH-SECURITY.md](docs/WEB-SEARCH-SECURITY.md), [docs/WSL2-LAN-ACCESS.md](docs/WSL2-LAN-ACCESS.md) | Focused references |
+
+## Known limitations
+
+- **DWG is stored, not read,** because the compute node has no converter. DXF reading reports entities and computes measures, but doesn't interpret what they mean, and doesn't follow external references or expand blocks. A DXF over 1 GiB is refused, because the reader loads the whole file.
+- **The checklist module is an example, and checks presence only.** It finds sheets and extracted fields, not whether their values are right. One labelled example checklist ships, and real checklists are deployment data. See [docs/EXTENDING.md](docs/EXTENDING.md#more-checklists-and-document-classes).
+- **Retrieval can't tell current from superseded revisions,** and dense numeric text can outrank prose.
+- **No per-project access control** inside the curated collection.
+- **Plan review doesn't check building codes.** It applies rules to what the sheets say, and keeps only the vision model's findings it can locate and confirm. Notes from the organization's records are shown for comparison, not as requirements. Scanned sheets receive the same OCR-text and rendered-sheet vision pass, but any finding is marked only at sheet level, not at a precise spot.
+- **The heavy tier runs on the same model as the everyday tier** until vLLM is stood up.
+- **Image refinement is on hold.** FLUX.1 Kontext [dev] is non-commercial by default, so the capability stays out of the UI until a Black Forest Labs licence is in place. The code and workflows are all here, and [compute/comfyui/setup.md](orchestrator/compute/comfyui/setup.md) says how to bring it back.
+- **The background queue runner is off by default.** HTTP requests drain work when it is off. Do not enable the runner until stranded-claim recovery on restart is closed.
+- **Recovery is at-least-once.** An interruption shorter than 15 seconds is fenced. A longer stall or freeze can let a stale generation and a current generation both run side effects; only the current generation's result and state persist.
+- **D-1 — long stall during upload ingest.** After an interruption of 15 seconds or more, an ingest job can stay `running` with no result and off the ingest lane, so nothing retries it. Re-upload the file.
+- **D-2 — `job_cancelled` substring.** A job whose stored record contains the text `job_cancelled` (instruction, parameters, or filename) cannot save its result and fails with `result_persistence_unavailable`.
+- **D-3 — upload requeue loop.** While another generation holds an ingest job's key, the upload worker can requeue in a tight loop and emit a burst of errors for up to 15 seconds, then continue.
+- **While Redis is down, `/health` may return an error instead of a structured unavailable state.** It does not report healthy.
+- **Two-user data scoping is implemented and unit-tested on the BFF.** Independent multi-user security acceptance is not complete.
+- **Production installation of this source is not completed.** Staging, G1–G5, and an owner-authorized apply have not been run for it.
+- **Chunked upload has run in a real browser through a dropped connection and a reload, with a 300 MiB file over a tunnel,** not on a production network, and nothing near the 5 GiB limit has been tried. Uploads at or below 256 MiB still restart if the connection drops.
+- **A bulk ingest is only as good as the review behind it.** The exclusion manifest and the application-data filter stop what they name, not what nobody has looked at, so a real `--full` over the whole source root refuses to run without `--reviewed`, set after reading its `--dry-run`.
+
+## License
+
+Proprietary. All rights reserved. See [LICENSE](LICENSE).

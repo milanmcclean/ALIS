@@ -1,0 +1,157 @@
+# =============================================================================
+# ALIS Spark — MODEL MANIFEST
+#
+# ⚠️ RUNTIME NOTE (v3.0.0): the ORCHESTRATOR DOES NOT READ THIS FILE. Runtime model
+# routing is resolved from config/config.spark.yaml (resolve_tier -> model_tiers /
+# *_endpoint fields). This manifest is the HUMAN-READABLE record of what is deployed and
+# the input to the bring-up/serving scripts. Keep it truthful — it must describe the
+# ACTUAL deployment, not an aspiration. When you change a served model, update BOTH this
+# file AND config.spark.yaml.
+#
+# RE-VERIFY ALL TAGS AT DEPLOY — model generations move fast.
+#
+# v3.0.0: model plan for the NVIDIA DGX Spark. Highlights:
+#     - HARDWARE corrected to measured reality: NVIDIA GB10, 121.7 GiB unified (nominal
+#       128), driver 580.159.03 / CUDA 13.0.
+#     - PRIMARY upsized 49B -> NVIDIA Nemotron 3 Super 120B-A12B (NVFP4), served by vLLM
+#       (Blackwell-native FP4). Reasoning workhorse: checklist_check/checklist_draft + document_markup.
+#     - VISION upsized Qwen2.5-VL-7B -> Qwen3-VL-32B (Instruct, q8_0) on Ollama.
+#     - RETRIEVAL pinned to Qwen3-30B-A3B-Instruct-2507 (q8_0) on Ollama (= everyday tier).
+#     - PARSING: NeMo Retriever OCR NIM REMOVED (NIM license = dev/test only; this is a
+#       production business deployment -> open-source serving only). Replaced by
+#       nvidia/NVIDIA-Nemotron-Parse-v1.1 (HF weights; serving path TBD: transformers/vLLM).
+#     - TWO SERVING STACKS: vLLM (primary, :8000) + Ollama (all others, :11434).
+#   ⚠️ CAPACITY WARNING: the upsized set CANNOT all be memory-resident at once — see
+#      concurrency_budget.residency_strategy.
+# =============================================================================
+manifest_version: "3.0.0"
+build_date: "2026-07-13"
+staged_on: "NVIDIA DGX Spark (GB10, Ubuntu 24.04.4, driver 580.159.03, CUDA 13.0)"
+
+hardware:
+  gpu: "NVIDIA GB10 (Grace-Blackwell, iGPU, unified memory)"
+  unified_memory_gb_nominal: 128
+  unified_memory_gib_measured: 121.7     # ollama/driver report total; ~118 GiB avail to inference
+  driver: "580.159.03"
+  cuda: "13.0"
+  memory_bandwidth_gbps: 273             # STILL the throughput limiter, not capacity
+  note: >
+    Optimize for FIT + SPEED. Bandwidth (273 GB/s), not capacity, sets tokens/sec. The v3
+    upsized set trades headroom for capability; models cannot all co-reside — the primary
+    (vLLM) is pinned and Ollama swaps the rest on demand.
+
+quantization_policy:
+  preferred: "NVFP4"
+  fallback: ["FP8", "Q8_0", "Q4_K_M"]
+  note: >
+    Primary runs NVFP4 on vLLM (Blackwell-native FP4). Ollama models run q8_0 for fidelity
+    at deployment; drop to q4_K_M if the residency budget is too tight in practice.
+
+# Two serving stacks. vLLM = one process per model (own port). Ollama = ONE endpoint
+# (:11434) serving MANY models, selected per-request by tag (loads/unloads on demand).
+ports:
+  primary_vllm: 8000       # Nemotron 3 Super 120B NVFP4 (OpenAI /v1)
+  ollama: 11434            # qwen3-vl:32b, qwen3:30b-a3b, nomic-embed-text (OpenAI /v1, by tag)
+  parse: 8100              # Nemotron-Parse v1.1 (transformers) — served via compute/serving/nemotron_parse/serve.py
+
+# --- CAPACITY / RESIDENCY (approx; VERIFY with `ollama ps` + nvidia-smi at deploy) ------
+concurrency_budget:
+  approx_weights_gb:
+    primary_nemotron_120b_nvfp4: "~60-70 (NVFP4; ALL experts resident, not just the 12B active)"
+    retrieval_qwen3_30b_q8: "~32"
+    vision_qwen3vl_32b_q8: "~35"
+    embedding_nomic: "<1"
+  all_resident_gb: "~128-138  ->  EXCEEDS 121.7 GiB. The four are NOT co-resident."
+  residency_strategy: >
+    Pin the vLLM primary (~60-70 GiB). That leaves ~50-60 GiB for the Ollama stack — enough
+    for ONE large Ollama model hot at a time (vision OR retrieval, ~32-35 GiB) plus the tiny
+    embedder. Ollama keep_alive / OLLAMA_MAX_LOADED_MODELS governs swapping; expect a
+    load-latency hit switching between vision and retrieval. If concurrent vision+retrieval
+    hot is required, drop the Ollama models to q4_K_M or shrink the primary.
+  VERIFY_AT_DEPLOY: true
+
+models:
+  primary:
+    role: "primary"
+    tier: "heavy"
+    description: "Primary reasoning / drafting / document markup / agent workhorse."
+    hf_repo: "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4"
+    approx_size: "120B total, ~12B active/token (MoE), NVFP4"
+    approx_vram_gb: "60-70 (VERIFY)"
+    quantization: "NVFP4 (Blackwell-native)"
+    # 0.55 leaves approximately 55 GiB of the measured 121.7 GiB unified pool for
+    # Ollama's one resident model, Parse, embeddings, the OS, and runtime overhead.
+    # This is a qualification starting point, not a claim that the model will fit.
+    gpu_memory_utilization: 0.55
+    serving: { engine: "vllm", bringup: "vllm", production: "vllm", port: 8000 }
+    context_length: 131072                        # VERIFY from model config at deploy
+    reasoning: true
+    tool_calling: true
+    served_model_name: "FILL_FROM_RUNNING_VLLM"   # = vLLM --served-model-name; READ from service, do not guess
+    VERIFY_AT_DEPLOY: true
+    rationale: >
+      NVFP4 120B-A12B MoE — capability tier for checklist_check/checklist_draft and (deploy
+      decision) document_markup. NVFP4 is why it runs on Blackwell/GB10. vLLM only;
+      there is no Ollama/GGUF path for NVFP4.
+
+  retrieval:
+    role: "retrieval"
+    tier: "everyday"
+    description: "Retrieval / Grounded Q&A over the 25-yr RAG archive; also the general_assist model."
+    ollama_tag: "qwen3:30b-a3b-instruct-2507-q8_0"
+    hf_repo: "Qwen/Qwen3-30B-A3B-Instruct-2507"
+    approx_size: "30B MoE (~3B active/token)"
+    approx_vram_gb: "~32 (q8_0)"
+    quantization: "Q8_0 (Ollama)"
+    serving: { engine: "ollama", bringup: "ollama", production: "ollama", port: 11434 }
+    context_length: 262144
+    reasoning: false
+    served_model_name: "qwen3:30b-a3b-instruct-2507-q8_0"
+    VERIFY_AT_DEPLOY: true
+
+  vision:
+    role: "vision"
+    tier: "vision"
+    description: "Document vision (blind-page fallback) — reads layout and visuals."
+    ollama_tag: "qwen3-vl:32b-instruct-q8_0"
+    hf_repo: "Qwen/Qwen3-VL-32B-Instruct"
+    approx_size: "32B dense vision-language"
+    approx_vram_gb: "~35 (q8_0)"
+    quantization: "Q8_0 (Ollama)"
+    serving: { engine: "ollama", bringup: "ollama", production: "ollama", port: 11434 }
+    context_length: 131072                        # VERIFY
+    vision: true
+    served_model_name: "qwen3-vl:32b-instruct-q8_0"
+    VERIFY_AT_DEPLOY: true
+
+  parse:
+    role: "parse"
+    description: "Document parsing (text/tables/structure) — replaces the removed NeMo-OCR NIM."
+    hf_repo: "nvidia/NVIDIA-Nemotron-Parse-v1.1"
+    version_pinned: "v1.1"    # platform code written against v1.1; do NOT jump to v1.2 without code review
+    approx_size: "compact parse/VLM (VERIFY exact params at deploy)"
+    quantization: "n/a (HF weights on disk)"
+    serving: { engine: "transformers", bringup: "hf-weights-staged", production: "compute/serving/nemotron_parse/serve.py :8100 (serving venv)", port: 8100 }
+    license: "open (nvidia HF repo; gated=false, no token/license needed)"
+    NOTE: >
+      NIM path RETIRED — NeMo Retriever OCR NIM removed (dev/test license unfit for a
+      production business deployment). Served through compute/serving/nemotron_parse. Wired behind app/parser.
+    VERIFY_AT_DEPLOY: true
+
+  embedding:
+    role: "embedding"
+    description: "Dense retrieval embeddings for the RAG knowledge base (768-dim)."
+    ollama_tag: "nomic-embed-text"
+    hf_repo: "nomic-ai/nomic-embed-text-v1.5"
+    approx_size: "137M"
+    approx_vram_gb: "<1"
+    dim: 768
+    quantization: "FP16"
+    serving: { engine: "ollama", bringup: "ollama", production: "ollama", port: 11434 }
+    served_model_name: "nomic-embed-text"
+    VERIFY_AT_DEPLOY: true
+
+# --- RETIRED -----------------------------------------------------------------
+# vision_ocr / NeMo Retriever OCR NIM: REMOVED at v3.0.0 (NIM licensing = dev/test only;
+#   production business deployment -> open-source serving only). Parsing = Nemotron-Parse v1.1.
+# heavy / Qwen3-235B-A22B: remains dropped (bandwidth-bound on a 273 GB/s box).

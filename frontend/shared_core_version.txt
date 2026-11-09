@@ -1,0 +1,20 @@
+shared-core 1.0.0
+
+Managed-duplication manifest. alis-orchestrator/ and alis-frontend/ each carry a copy of this
+shared core, on purpose: they deploy to separate machines and must each stand up alone.
+Keep schema files and loader in lock-step with scripts/sync_shared_core.sh after any shared
+change.
+
+Shared files (schema + loader — IDENTICAL across both trees; must stay in sync):
+  schemas/                       common, jobs, document, checklist, markup, rendering (+ json/ exports)
+  config/loader.py
+  scripts/validate_schemas.py
+  scripts/check_env.py
+  app/parser/                    extract.py, vision.py, __init__.py  (vector-first document reader)
+
+Config values (present in both trees but INTENTIONALLY ROLE-SPECIFIC — do NOT force to match):
+  config/config.local.yaml       stub backends on both; used for local dev/test on either machine
+  config/config.spark.yaml       spark tree: compute backend keys, airlock, vLLM endpoints
+                                 frontend tree: gateway: section with orchestrator endpoint only
+                                 These files diverge by design — keep each tree's config correct
+                                 for its machine, not identical to the other.

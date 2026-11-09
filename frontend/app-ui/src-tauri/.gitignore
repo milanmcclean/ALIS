@@ -1,0 +1,4 @@
+# Rust build output (regenerated on the build host)
+/target/
+# Tauri-generated schemas/types
+/gen/

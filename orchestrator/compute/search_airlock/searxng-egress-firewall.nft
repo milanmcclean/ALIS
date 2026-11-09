@@ -1,0 +1,58 @@
+#!/usr/sbin/nft -f
+# =============================================================================
+# searxng-egress-firewall.nft — OS-layer egress confinement for the SearXNG container.
+# SearXNG is a CONFINED component: it may reach the PUBLIC web (search engines) but NEVER
+# any private/internal/tailnet destination — so a malicious result page or an SSRF attempt
+# THROUGH SearXNG cannot reach the organization's corpus or internal services.
+#
+# This is the network "belt" for SearXNG's OWN outbound (distinct from the agent→SearXNG hop,
+# which LocalEndpointGuard confines to the local SearXNG endpoint only). The code-layer
+# PublicEgressGuard proves the same policy with no network (test_searxng.py). Apply on the host
+# to the SearXNG container's egress chain. VERIFY ON THE SPARK HOST (root + nftables).
+#
+# Policy: default DROP egress; ALLOW the public internet; DENY private/internal/tailnet.
+# =============================================================================
+table inet alis_searxng {
+  # private / loopback / link-local / CGNAT-tailnet / doc / multicast — DENIED for SearXNG egress
+  set deny4 {
+    type ipv4_addr; flags interval
+    elements = {
+      0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
+      172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16,
+      198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4
+    }
+  }
+  set deny6 {
+    type ipv6_addr; flags interval
+    elements = { ::1/128, ::/128, fc00::/7, fe80::/10, ff00::/8, 2001:db8::/32 }
+  }
+  # internal service ports — blocked regardless of address (corpus/orchestrator/etc.)
+  set internal_ports {
+    type inet_service
+    elements = { 8200, 6333, 6379, 8000, 8001, 8002, 8003, 8250, 8188, 11434 }
+  }
+
+  chain egress {
+    type filter hook output priority 0; policy drop;
+
+    ct state established,related accept
+
+    # hard-block private/internal/tailnet destinations and internal ports FIRST
+    ip  daddr @deny4 drop
+    ip6 daddr @deny6 drop
+    tcp dport @internal_ports drop
+    udp dport @internal_ports drop
+
+    # SearXNG needs DNS to resolve engines — via a CONTROLLED resolver only (set the resolver IP
+    # at deploy; this must itself be a public/sanctioned resolver, not an internal one).
+    # ip daddr <CONTROLLED_DNS_IP> udp dport 53 accept
+    # ip daddr <CONTROLLED_DNS_IP> tcp dport 53 accept
+
+    # ALLOW the public web on https (engine fetches). Private ranges already dropped above, so
+    # what reaches here is public. https:443 + http:80 for engines that require it.
+    tcp dport { 80, 443 } accept
+
+    # everything else — DROP (fail-closed)
+    counter drop
+  }
+}

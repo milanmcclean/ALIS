@@ -1,0 +1,153 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================================
+   ALIS base layer. Tokens live in tailwind.config.js; this sets the warm
+   ground, the few brand primitives, the light/water signature, and the
+   reduced-motion contract.
+   ========================================================================== */
+@layer base {
+  html, body, #root {
+    height: 100%;
+  }
+  body {
+    @apply text-ink font-sans antialiased;
+    font-weight: 400;
+    letter-spacing: 0.004em;
+    /* TRUE BLACK ground (matching alis.com) with a barely-there cool
+       glow — a whisper of light on black, not a wash. */
+    background-color: #000000;
+    background-image:
+      radial-gradient(1200px 800px at 18% -10%, rgba(150, 165, 185, 0.06), transparent 60%),
+      radial-gradient(1000px 700px at 110% 10%, rgba(200, 200, 200, 0.04), transparent 55%);
+    background-attachment: fixed;
+  }
+  ::selection {
+    background: rgba(255, 255, 255, 0.16);
+  }
+  /* Quiet, editorial scrollbars (light-on-dark) */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #2e2e2e transparent;
+  }
+  *::-webkit-scrollbar { width: 8px; height: 8px; }
+  *::-webkit-scrollbar-thumb { background: #2e2e2e; border-radius: 8px; }
+  *::-webkit-scrollbar-thumb:hover { background: #3c3c3c; }
+
+  /* Recents list — an even quieter rail: the thumb stays nearly invisible until
+     the list is hovered, so few items show no scrollbar and a long history
+     scrolls without the chrome shouting. */
+  .recents-scroll { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  .recents-scroll:hover { scrollbar-color: #2e2e2e transparent; }
+  .recents-scroll::-webkit-scrollbar-thumb { background: transparent; transition: background 0.2s ease; }
+  .recents-scroll:hover::-webkit-scrollbar-thumb { background: #2e2e2e; }
+  .recents-scroll:hover::-webkit-scrollbar-thumb:hover { background: #3c3c3c; }
+}
+
+@layer components {
+  /* Typographic wordmark fallback (we use the real PNG mark; this stays for any
+     text-only context): uppercase, wide tracking, light weight. */
+  .wordmark {
+    @apply uppercase font-sans text-ink;
+    letter-spacing: 0.34em;
+    font-weight: 400;
+  }
+  /* Small-caps label used for modes, section headers, meta. */
+  .label-caps {
+    @apply uppercase text-ink-3;
+    letter-spacing: 0.2em;
+    font-size: 0.66rem;
+    font-weight: 500;
+  }
+  /* A flat, editorial focus ring (the one whisper accent, used sparingly). */
+  .focus-quiet:focus-visible {
+    outline: 1.5px solid rgba(138, 130, 117, 0.5);
+    outline-offset: 2px;
+  }
+
+  /* ── Light/water signature ─────────────────────────────────────────────────
+     A soft, slow-drifting daylight wash for hero / empty-state areas. Felt,
+     not seen — like light moving through a glass house over the day. */
+  .daylight-field {
+    position: absolute;
+    inset: -20%;
+    pointer-events: none;
+    background:
+      radial-gradient(closest-side, rgba(210, 220, 235, 0.10), transparent 70%),
+      radial-gradient(closest-side, rgba(170, 190, 210, 0.07), transparent 72%);
+    background-size: 70% 70%, 60% 60%;
+    background-position: 30% 22%, 76% 68%;
+    background-repeat: no-repeat;
+    filter: blur(34px);
+    animation: daylight 26s ease-in-out infinite;
+  }
+  /* A precise hairline — a structural accent, like a section line. */
+  .section-rule {
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  }
+
+  /* ── Ambient hero light (landing) ──────────────────────────────────────────
+     A larger, more present cousin of .daylight-field — "noticeable but calm."
+     A warm daylight + a cool water tint, heavily blurred, drifting slowly. */
+  .daylight-hero {
+    position: absolute;
+    left: 50%;
+    top: -8%;
+    width: 1100px;
+    height: 760px;
+    transform: translateX(-50%);
+    pointer-events: none;
+    /* On black: a whisper of cool light — toned down so it never competes with
+       the MD logo behind the landing (was ~0.10/0.07). */
+    background:
+      radial-gradient(closest-side, rgba(205, 218, 238, 0.045), transparent 72%),
+      radial-gradient(closest-side, rgba(160, 185, 210, 0.03), transparent 74%);
+    background-size: 60% 60%, 50% 50%;
+    background-position: 34% 20%, 72% 60%;
+    background-repeat: no-repeat;
+    filter: blur(52px);
+    animation: daylight 26s ease-in-out infinite;
+  }
+  /* A soft sheen that eases toward the cursor — parallax-light, very subtle. */
+  .light-follow {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(
+      460px 460px at calc(50% + var(--mx, 0) * 14%) calc(34% + var(--my, 0) * 14%),
+      rgba(225, 235, 250, 0.06),
+      transparent 60%
+    );
+    transition: background-position 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Card hover sheen — a faint light sweep across the top edge (subtle on dark). */
+  .card-sheen::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(120deg, rgba(255, 255, 255, 0.06), transparent 42%);
+    opacity: 0;
+    transition: opacity 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .card-sheen:hover::before {
+    opacity: 1;
+  }
+}
+
+/* ── Accessibility: honour reduced-motion. No drift, no entrance animation. ── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+  .daylight-field { animation: none !important; opacity: 0.6; }
+  .daylight-hero { animation: none !important; opacity: 0.5; }
+  .light-follow { display: none !important; }
+}

@@ -1,0 +1,31 @@
+# Per-deployment values. Copy to deploy.config (gitignored), fill in, and keep it out of the repository.
+# The code ships neutral: nothing below is needed to build or test.
+
+# --- orchestrator redeploy (orchestrator/deploy/redeploy-orchestrator.sh --deploy-config FILE)
+TARGET=$HOME/alis-orchestrator              # the running tree on the compute node
+UNIT_NAME=alis-orchestrator                 # its systemd unit
+KB_COLLECTION=alis_kb                       # the curated collection, as named in that tree's config
+CONFIG_ENV=spark                            # which config/config.<env>.yaml the service loads
+SECRETS_FILE=$HOME/.alis-secrets/secrets.env
+# Documents ingest must never re-add: a list in the format of orchestrator/config/ingest_exclusions.example.txt.
+# The redeploy installs it, and stops with nothing changed if it's named here but missing or malformed.
+# Empty keeps whatever list the tree has. With none, nothing is excluded.
+INGEST_EXCLUSIONS_FILE=
+
+# --- addresses, used by the install steps
+COMPUTE_LAN_IP=192.0.2.10
+FRONTEND_LAN_IP=192.0.2.20
+
+# --- UI brand, applied at build time on the front-end PC
+VITE_BRAND_NAME=ALIS
+# To use your own logo, replace these files before building:
+#   frontend/app-ui/src/assets/logo.svg, frontend/app-ui/src/assets/mark.svg,
+#   frontend/app-ui/public/brand-mark.png, frontend/app-ui/src-tauri/icons/icon-source.png
+
+# --- native shell identity, set in frontend/app-ui/src-tauri/tauri.conf.json before building
+#   productName, identifier
+
+# Optional deployment overlays on the compute node, both gitignored:
+#   config/deploy.yaml                   merged over config.<env>.yaml, for example vector_store_collection
+#   config/extraction_labels.local.yaml  extra title-block label patterns, as {field: [pattern, ...]}
+# The redeploy also writes config/active_env from CONFIG_ENV, for a unit that doesn't set ALIS_CONFIG.

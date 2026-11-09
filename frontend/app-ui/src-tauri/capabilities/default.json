@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Thin shell: open one window that loads the configured front-end target. Core defaults only — no filesystem/shell/http plugin permissions are granted to the shell.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

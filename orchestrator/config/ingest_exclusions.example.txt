@@ -1,0 +1,14 @@
+# Files that must never enter the curated knowledge base, however often the corpus is re-ingested.
+#
+# This is the format, and it lists nothing. A deployment's real list stays out of the repository: name
+# it as INGEST_EXCLUSIONS_FILE in deploy.config, and the redeploy installs it as
+# config/ingest_exclusions.txt, which git ignores.
+#
+# Identified by hash only, so the list holds no filenames. Keep any hash-to-name map private.
+#
+#   file <sha256 of the file's bytes>   skips the file wherever it sits, under any name
+#   path <sha256 of its source-root relative path, with / separators>
+#                                       skips one location. For a duplicate whose bytes match a copy
+#                                       the index keeps, where a file entry would drop both
+#
+# Add a line whenever a document is removed from the index. See docs/PARSING.md.

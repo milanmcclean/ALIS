@@ -1,0 +1,22 @@
+[project]
+name = "alis-frontend"
+version = "0.1.0"
+description = "ALIS front-end BFF and gateway"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "bcrypt>=5.0.0",
+    "cryptography>=44",
+    "ezdxf>=1.4.4",
+    "fastapi>=0.138.1",
+    "httpx>=0.28.1",
+    "openai>=2.44.0",
+    "pdfplumber>=0.11.10",
+    "pymupdf>=1.27.2.3",
+    "python-multipart>=0.0.32",
+    "pyyaml>=6.0.3",
+    "qdrant-client>=1.18.0",
+    "redis>=8.0.1",
+    "requests>=2.34.2",
+    "uvicorn>=0.49.0",
+]

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install ALIS on this PC</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+         color:#1f2328; line-height:1.55; margin:0; background:#fff; }
+  .wrap { max-width:720px; margin:0 auto; padding:34px 26px 70px; }
+  h1 { font-size:30px; margin:0 0 4px; }
+  .lede { font-size:19px; color:#5b6470; margin:0 0 26px; }
+  ol { list-style:none; counter-reset:s; padding:0; margin:0; }
+  ol li { counter-increment:s; position:relative; padding:18px 18px 18px 76px;
+          margin:14px 0; background:#f7f8fa; border:1px solid #e5e7eb; border-radius:14px; }
+  ol li::before { content:counter(s); position:absolute; left:18px; top:16px;
+                  width:40px; height:40px; border-radius:50%; background:#2563eb; color:#fff;
+                  font-size:22px; font-weight:700; display:flex; align-items:center;
+                  justify-content:center; }
+  ol li b { font-size:19px; }
+  .sub { color:#5b6470; font-size:15px; margin-top:4px; }
+  kbd { background:#eef2f6; border:1px solid #d4dae1; border-radius:6px; padding:1px 8px;
+        font-family:Consolas,monospace; font-size:14px; }
+  .check { margin-top:26px; background:#eef4ff; border:1px solid #cfe0ff; border-radius:12px;
+           padding:16px 20px; font-size:17px; }
+  .note { margin:0 0 22px; background:#fffbf0; border:1px solid #f0e0b0; border-radius:10px;
+          padding:12px 18px; font-size:15px; color:#5b4a1a; }
+  .foot { margin-top:24px; color:#5b6470; font-size:15px; }
+  .file { font-family:Consolas,monospace; background:#0f172a; color:#e6edf3; border-radius:6px;
+          padding:1px 7px; }
+  .cmd { display:block; background:#0f172a; color:#e6edf3; border-radius:8px; padding:10px 12px;
+         margin:8px 0; font-family:Consolas,monospace; font-size:14px; overflow-x:auto;
+         white-space:pre-wrap; word-break:break-all; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Install ALIS on this PC</h1>
+  <p class="lede">Install the app + join the office network, then sign up. ~5 minutes.</p>
+
+  <p class="note"><b>Before you start:</b> this PC must be on the <b>office network</b>.</p>
+
+  <ol>
+    <li>
+      <b>Install the ALIS app.</b>
+      <div class="sub">On the USB, open the <b>installer</b> folder, copy the ALIS file (ends in
+      <span class="file">.msi</span>) to this PC, and double-click it. Click <kbd>Next</kbd> /
+      <kbd>Install</kbd>; if Windows asks &ldquo;allow this app?&rdquo;, click <kbd>Yes</kbd>. Close.</div>
+    </li>
+    <li>
+      <b>Set the office address.</b>
+      <div class="sub">In this same USB folder, double-click <span class="file">SET-OFFICE-ADDRESS.bat</span>.
+      Click <kbd>Yes</kbd> if Windows asks for permission, and wait for <b>[ OK ]</b>. (Skip this and ALIS
+      opens to a blank error, because it looks for the office on this PC.)</div>
+    </li>
+    <li>
+      <b>Open &ldquo;ALIS&rdquo;.</b>
+      <div class="sub">It&rsquo;s in the <b>Start menu</b> (and maybe a new Desktop icon). Open it &mdash; it
+      connects to the office by itself. Nothing to type.</div>
+    </li>
+    <li>
+      <b>Sign up.</b>
+      <div class="sub">Click <b>Create your account</b> &rarr; enter the <b>work email</b> (must be on the
+      organization roster &mdash; if it&rsquo;s rejected as &ldquo;not authorized&rdquo;, that email still needs to
+      be added) &rarr; choose a password (10+ characters) &rarr; done. <i>Forgot a password later? Contact
+      the administrator &mdash; nothing is emailed; resets are done by hand, given in person.</i></div>
+    </li>
+  </ol>
+
+  <div class="check">
+    <b>Before you leave the desk:</b> double-click <span class="file">CHECK-IT-WORKS.bat</span> (in this
+    same folder) to confirm all three: the app is installed, it has the office address, and this PC can
+    reach the office over the network. Wait for the green check &#10003;.
+  </div>
+
+  <p class="foot">Recap: install ALIS &rarr; set the office address &rarr; open ALIS &rarr; sign up &rarr; run the checker. The hard part (building the installer) was done once, at
+  home.</p>
+</div>
+</body>
+</html>

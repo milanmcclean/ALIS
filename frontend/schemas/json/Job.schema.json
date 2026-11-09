@@ -1,0 +1,229 @@
+{
+  "$defs": {
+    "FailureCategory": {
+      "enum": [
+        "temporary_resource_contention",
+        "model_unavailable",
+        "request_rejected",
+        "job_timed_out",
+        "dependency_unavailable",
+        "job_cancelled",
+        "internal_execution_failure",
+        "result_expired_or_unavailable"
+      ],
+      "title": "FailureCategory",
+      "type": "string"
+    },
+    "JobFailure": {
+      "description": "Safe, stable failure information suitable for persistence and user display.",
+      "properties": {
+        "category": {
+          "$ref": "#/$defs/FailureCategory"
+        },
+        "code": {
+          "pattern": "^[a-z][a-z0-9_]{1,63}$",
+          "title": "Code",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        },
+        "retryable": {
+          "default": false,
+          "title": "Retryable",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "category",
+        "code",
+        "message"
+      ],
+      "title": "JobFailure",
+      "type": "object"
+    },
+    "JobInput": {
+      "description": "Free-form typed inputs for any application.",
+      "properties": {
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Files",
+          "type": "array"
+        },
+        "parameters": {
+          "additionalProperties": true,
+          "title": "Parameters",
+          "type": "object"
+        },
+        "instruction": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instruction"
+        }
+      },
+      "title": "JobInput",
+      "type": "object"
+    },
+    "JobStatus": {
+      "enum": [
+        "queued",
+        "running",
+        "needs_review",
+        "completed",
+        "failed"
+      ],
+      "title": "JobStatus",
+      "type": "string"
+    },
+    "ModelTier": {
+      "description": "Which class of Spark model a task needs; drives orchestrator routing.",
+      "enum": [
+        "everyday",
+        "heavy",
+        "vision",
+        "image"
+      ],
+      "title": "ModelTier",
+      "type": "string"
+    }
+  },
+  "description": "The work envelope routed through one orchestrator + queue.",
+  "properties": {
+    "job_id": {
+      "title": "Job Id",
+      "type": "string"
+    },
+    "application": {
+      "description": "A registered application name; GET /capabilities on the orchestrator lists them.",
+      "pattern": "^[a-z][a-z0-9_]{0,63}$",
+      "title": "Application",
+      "type": "string"
+    },
+    "status": {
+      "$ref": "#/$defs/JobStatus",
+      "default": "queued"
+    },
+    "model_tier": {
+      "$ref": "#/$defs/ModelTier"
+    },
+    "input": {
+      "$ref": "#/$defs/JobInput"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+    },
+    "output_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Output Ref"
+    },
+    "requires_human_review": {
+      "default": false,
+      "title": "Requires Human Review",
+      "type": "boolean"
+    },
+    "provenance_summary": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Provenance Summary"
+    },
+    "log": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Log",
+      "type": "array"
+    },
+    "progress": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Progress"
+    },
+    "failure": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/JobFailure"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "cancel_requested": {
+      "default": false,
+      "title": "Cancel Requested",
+      "type": "boolean"
+    },
+    "cancel_requested_at": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cancel Requested At"
+    },
+    "claim_attempts": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Claim Attempts",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "job_id",
+    "application",
+    "model_tier",
+    "input",
+    "created_at",
+    "updated_at"
+  ],
+  "title": "Job",
+  "type": "object"
+}

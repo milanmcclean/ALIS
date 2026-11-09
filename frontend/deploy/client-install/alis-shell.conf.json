@@ -1,0 +1,4 @@
+{
+  "_comment": "Edit target_url ONCE per deployment, replacing the placeholder with the front-end PC's office LAN address. SET-OFFICE-ADDRESS.bat copies this file next to the installed app.",
+  "target_url": "http://FRONTEND-PC-LAN-IP:5174"
+}

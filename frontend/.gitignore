@@ -1,0 +1,28 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# --- ALIS: local-only artifacts, never transferred to the Spark ---
+models/local_test/
+data/incoming/*
+data/processed/*
+data/seed_staging/*
+data/qdrant_storage/
+data/redis_data/
+logs/*
+# keep the empty working dirs themselves
+!**/.gitkeep
+
+# --- Secrets: never commit, even if placed in project dir by mistake ---
+*.env
+.env
+secrets.env
+.secrets
+.alis-secrets/

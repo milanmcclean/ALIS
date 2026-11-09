@@ -1,0 +1,42 @@
+# AN EXAMPLE, not a real requirement set. It shows the format and exercises the module end to end.
+# Real checklists are deployment data: they belong in the untracked directory named by checklists_dir,
+# not in this repository. docs/EXTENDING.md describes the format.
+checklist_id: example_document_package_review
+title: Example document package review
+description: An example checklist that looks for a cover sheet, general notes, and title-block fields.
+example: true
+authority_name: Example checklist
+authority_id: example
+checklist_type: document_package_review
+version: "1"
+items:
+  - requirement_id: EX-1
+    description: Cover sheet present
+    category: sheet_required
+    satisfied_by_sheet_types: [title]
+    satisfied_by_sheet_titles: [cover, title sheet]
+  - requirement_id: EX-2
+    description: General notes present
+    category: sheet_required
+    satisfied_by_sheet_titles: [general notes]
+  - requirement_id: EX-3
+    description: Sheet index present
+    category: sheet_required
+    satisfied_by_sheet_titles: [index]
+  - requirement_id: EX-4
+    description: Title-block project fields present (name, address, date)
+    category: data_required
+    satisfied_by_fields: [project_name, project_address, document_date]
+  - requirement_id: EX-5
+    description: Title-block sheet fields present (number, title)
+    category: data_required
+    satisfied_by_fields: [sheet_number, sheet_title]
+  - requirement_id: EX-6
+    description: Revision identifier present
+    category: data_required
+    satisfied_by_fields: [revision_id]
+  - requirement_id: EX-7
+    description: A stamp or seal is mentioned
+    category: data_required
+    satisfied_by_fields: [stamp_present]
+    mandatory: false

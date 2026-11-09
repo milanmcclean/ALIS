@@ -1,0 +1,10 @@
+{
+  "comment": "Serialized shape of orchestrator.Orchestrator._publish_progress after routing → executing. steps[0].label is always 'job'; that is control-plane status, not an agent plan.",
+  "stage": "executing",
+  "note": "Running knowledge_qa.",
+  "events": [
+    { "stage": "routing", "note": "Selecting the task and model." },
+    { "stage": "executing", "note": "Running knowledge_qa." }
+  ],
+  "steps": [{ "label": "job", "state": "executing" }]
+}

@@ -1,0 +1,19 @@
+# ALIS front-end (:5174) — built SPA served via `vite preview`, /api → BFF.
+[Unit]
+Description=ALIS Front-end (vite preview, :5174)
+After=network-online.target alis-uiapi.service
+Wants=network-online.target alis-uiapi.service
+
+[Service]
+Type=simple
+User=alis
+WorkingDirectory=/opt/alis/frontend/app-ui
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=ALIS_UI_API=http://localhost:8250
+Environment=ALIS_SERVE_PREBUILT=1
+ExecStart=/usr/bin/bash /opt/alis/frontend/app-ui/serve.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,203 @@
+"""Health surface — the status the front-end and remote admin read.
+
+Plain control-flow snapshot: models configured?, queue moving?, last job?, anything red? It also asks
+each service this node depends on whether it's up, because the admin console runs on another machine
+and can't see them for itself. Those checks are short and cached, so polling health stays cheap.
+"""
+from __future__ import annotations
+
+import threading
+import time
+from typing import Optional
+from urllib.parse import urlparse
+
+import requests
+
+IMAGE_FLAG = "image_refinement_enabled"  # on hold, it isn't a service this deployment uses
+_PROBE_TIMEOUT_S = 2.0
+_PROBE_TTL_S = 5.0
+_probe_cache: dict = {"at": 0.0, "report": None}
+_probe_lock = threading.Lock()
+
+
+def _where(url: Optional[str]) -> str:
+    parts = urlparse(url or "")
+    return f"{parts.hostname}:{parts.port}" if parts.port else (parts.hostname or "")
+
+
+def _get_json(url: str) -> dict:
+    res = requests.get(url, timeout=_PROBE_TIMEOUT_S)
+    res.raise_for_status()
+    return res.json()
+
+
+def _model_service(endpoint: Optional[str], model: Optional[str]) -> dict:
+    """Up means the server answers AND it has this model, not merely that the port is open."""
+    where = _where(endpoint)
+    try:
+        served = {m.get("id") for m in _get_json(f"{str(endpoint).rstrip('/')}/models").get("data", [])}
+    except Exception as e:  # noqa: BLE001
+        return {"state": "down", "detail": f"{where}: {type(e).__name__}"}
+    if model not in served:
+        return {"state": "down", "detail": f"{where} is up, but doesn't serve {model}"}
+    return {"state": "active", "detail": f"{where}, {model}"}
+
+
+def _qdrant_service(cfg: dict) -> dict:
+    url = str(cfg.get("vector_store_url") or "").rstrip("/")
+    name = cfg.get("vector_store_collection")
+    try:
+        info = _get_json(f"{url}/collections/{name}").get("result", {})
+    except Exception as e:  # noqa: BLE001
+        return {"state": "down", "detail": f"{_where(url)}: {type(e).__name__}"}
+    state = "active" if info.get("status") == "green" else str(info.get("status"))
+    return {"state": state, "detail": f"{_where(url)}, {name}: {info.get('points_count')} points"}
+
+
+def _reachable_service(url: str, path: str = "/") -> dict:
+    """For a service with no status route: any answer below a server error means it's up."""
+    try:
+        res = requests.get(f"{url.rstrip('/')}{path}", timeout=_PROBE_TIMEOUT_S)
+    except Exception as e:  # noqa: BLE001
+        return {"state": "down", "detail": f"{_where(url)}: {type(e).__name__}"}
+    return {"state": "active" if res.status_code < 500 else "down", "detail": _where(url)}
+
+
+def service_report(cfg: dict, queue) -> dict:
+    """The real state of each service this deployment is configured to use. A stub is left out."""
+    out: dict = {}
+    if cfg.get("model_endpoint"):
+        out["model"] = _model_service(cfg.get("model_endpoint"), cfg.get("model_name"))
+    if cfg.get("embedding_backend") not in (None, "hash", "stub") and cfg.get("embedding_endpoint"):
+        out["embedding"] = _model_service(cfg.get("embedding_endpoint"), cfg.get("embedding_model"))
+    if cfg.get("vector_store_backend") == "qdrant":
+        out["qdrant"] = _qdrant_service(cfg)
+    if cfg.get("queue_backend") == "redis":
+        try:
+            queue.pending()
+            out["redis"] = {"state": "active", "detail": _where(cfg.get("queue_url"))}
+        except Exception as e:  # noqa: BLE001
+            out["redis"] = {"state": "down", "detail": f"{_where(cfg.get('queue_url'))}: {type(e).__name__}"}
+    if cfg.get("vision_backend") == "nemotron_parse" and cfg.get("parse_endpoint"):
+        out["ocr"] = _reachable_service(cfg["parse_endpoint"])
+    if cfg.get(IMAGE_FLAG) and cfg.get("rendering_backend") in ("flux", "comfyui") and cfg.get("comfyui_endpoint"):
+        out["rendering"] = _reachable_service(cfg["comfyui_endpoint"], "/system_stats")
+    return out
+
+
+def _cached_service_report(cfg: dict, queue) -> dict:
+    with _probe_lock:
+        now = time.monotonic()
+        if _probe_cache["report"] is None or now - _probe_cache["at"] >= _PROBE_TTL_S:
+            _probe_cache.update(report=service_report(cfg, queue), at=now)
+        return _probe_cache["report"]
+
+
+def health(orchestrator, *, probe_models: bool = False) -> dict:
+    cfg = orchestrator.cfg
+    q = orchestrator.queue
+
+    models = {
+        "everyday": cfg.get("model_name"),
+        "vision": cfg.get("vision_model_name"),
+        "embedding": cfg.get("embedding_model"),
+        "endpoint": cfg.get("model_endpoint"),
+        "configured": bool(cfg.get("model_name") and cfg.get("model_endpoint")),
+        "reachable": None,  # filled only if probe_models
+    }
+    services = _cached_service_report(cfg, q)
+    if "model" in services:
+        models["reachable"] = services["model"]["state"] == "active"
+    if probe_models:  # pragma: no cover - optional live probe
+        models["reachable"] = _probe(cfg)
+
+    last = orchestrator.last_job
+    status = "ok"
+    if orchestrator.failures > 0:
+        status = "degraded"
+    module_errors = _capability_module_errors()
+    if module_errors:
+        status = "degraded"  # an allowlisted agent module didn't load, so its applications are refused
+    # An optional service being down costs only its own capability, and that shows on its own card.
+    if any(s["state"] != "active" for name, s in services.items() if name != "rendering"):
+        status = "degraded"
+    if not models["configured"]:
+        status = "down"
+
+    runner = getattr(orchestrator, "queue_runner", None)
+    lease_error = None
+    try:
+        lease_held = bool(getattr(q, "lease_held", lambda: False)())
+    except Exception as exc:  # noqa: BLE001 — health must remain available during Redis loss
+        lease_held = False
+        lease_error = f"{type(exc).__name__}: {exc}"
+    runner_state = {
+        "enabled": bool(cfg.get("queue_runner_enabled", False) or
+                         __import__("os").environ.get("ALIS_QUEUE_RUNNER_ENABLED") == "1"),
+        "running": bool(runner and runner.running),
+        "degraded": bool(runner and runner.degraded),
+        "consecutive_failures": int(getattr(runner, "consecutive_failures", 0) if runner else 0),
+        "last_error": (getattr(runner, "last_error", None) if runner else None) or lease_error,
+        "lease_held": lease_held,
+    }
+    if runner_state["enabled"] and not runner_state["running"]:
+        try:
+            pending = q.pending()
+        except Exception:
+            pending = 1  # Redis is unavailable; enabled work cannot be processed.
+        if pending > 0:
+            status = "unavailable"
+
+    # Embedding-dim guard report (computed once at orchestrator startup; see Orchestrator.__init__).
+    dim_report = getattr(orchestrator, "_embedding_dim_report", None)
+
+    return {
+        "status": status,
+        "services": services,
+        "models": models,
+        "queue": {
+            "pending": q.pending(),
+            "processed": getattr(q, "processed", 0),
+            "lanes": q.lanes() if hasattr(q, "lanes") else None,
+            "statuses": q.status_counts(float(cfg.get("queue_claim_stale_s", 900.0)))
+                if hasattr(q, "status_counts") else None,
+        },
+        "queue_runner": runner_state,
+        "uploads_pending": getattr(orchestrator, "ingest_depth", lambda: 0)(),
+        "last_job": {"job_id": last[0], "status": last[1]} if last else None,
+        "failures": orchestrator.failures,
+        "environment": cfg.get("_environment"),
+        "embedding_dim": dim_report,
+        "backends": _backends_surface(),
+        "capability_module_errors": module_errors,
+    }
+
+
+def _backends_surface() -> dict:
+    """Which backends are registered per pluggable kind (the register/make convention). Defensive:
+    never lets a surfacing hiccup break the health response."""
+    try:
+        from app.plugins import available
+        return {k: available(k) for k in
+                ("llm_transport", "embedding", "vision", "ocr_transport", "rendering", "queue", "tool")}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _capability_module_errors() -> list:
+    """Allowlisted agent modules that didn't load. Defensive, like _backends_surface."""
+    try:
+        from app.agents.tasks import module_errors
+        return module_errors()
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _probe(cfg: dict) -> Optional[bool]:  # pragma: no cover
+    try:
+        from openai import OpenAI
+        c = OpenAI(base_url=cfg["model_endpoint"], api_key="alis", timeout=8.0, max_retries=0)
+        c.models.list()
+        return True
+    except Exception:
+        return False

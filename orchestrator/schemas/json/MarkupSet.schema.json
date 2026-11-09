@@ -1,0 +1,289 @@
+{
+  "$defs": {
+    "Annotation": {
+      "properties": {
+        "annotation_id": {
+          "title": "Annotation Id",
+          "type": "string"
+        },
+        "sheet_number": {
+          "title": "Sheet Number",
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/$defs/BoundingBox"
+        },
+        "type": {
+          "$ref": "#/$defs/AnnotationType"
+        },
+        "text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Text"
+        },
+        "author": {
+          "title": "Author",
+          "type": "string"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "required": [
+        "annotation_id",
+        "sheet_number",
+        "location",
+        "type",
+        "author",
+        "provenance"
+      ],
+      "title": "Annotation",
+      "type": "object"
+    },
+    "AnnotationType": {
+      "enum": [
+        "note",
+        "flag",
+        "dimension",
+        "correction",
+        "highlight",
+        "stamp"
+      ],
+      "title": "AnnotationType",
+      "type": "string"
+    },
+    "BoundingBox": {
+      "description": "A location on a sheet (PDF user-space coords). Lets markup place annotations and\nlets any consumer point back at exactly where a value was found.",
+      "properties": {
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        },
+        "width": {
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "title": "Height",
+          "type": "number"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "title": "BoundingBox",
+      "type": "object"
+    },
+    "ExtractionMethod": {
+      "description": "How a value came to exist.",
+      "enum": [
+        "vector",
+        "vision",
+        "ocr",
+        "retrieval",
+        "generated",
+        "manual"
+      ],
+      "title": "ExtractionMethod",
+      "type": "string"
+    },
+    "Provenance": {
+      "description": "The audit trail for a single value: where it came from and how sure we are.",
+      "properties": {
+        "source_sheet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Sheet"
+        },
+        "source_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Page"
+        },
+        "source_project": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Project"
+        },
+        "source_relpath": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Relpath"
+        },
+        "source_filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Filename"
+        },
+        "source_chunk": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Chunk"
+        },
+        "source_scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Scope"
+        },
+        "method": {
+          "$ref": "#/$defs/ExtractionMethod"
+        },
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "verification": {
+          "$ref": "#/$defs/VerificationState",
+          "default": "unverified"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        }
+      },
+      "required": [
+        "method",
+        "confidence"
+      ],
+      "title": "Provenance",
+      "type": "object"
+    },
+    "VerificationState": {
+      "description": "Human review state of a value. Nothing is authoritative until confirmed.",
+      "enum": [
+        "unverified",
+        "human_confirmed",
+        "human_corrected",
+        "flagged"
+      ],
+      "title": "VerificationState",
+      "type": "string"
+    }
+  },
+  "properties": {
+    "project_id": {
+      "title": "Project Id",
+      "type": "string"
+    },
+    "source_document_ref": {
+      "title": "Source Document Ref",
+      "type": "string"
+    },
+    "annotations": {
+      "items": {
+        "$ref": "#/$defs/Annotation"
+      },
+      "title": "Annotations",
+      "type": "array"
+    },
+    "output_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Output Ref"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "project_id",
+    "source_document_ref",
+    "created_at"
+  ],
+  "title": "MarkupSet",
+  "type": "object"
+}

@@ -1,0 +1,99 @@
+#!/usr/sbin/nft -f
+#
+# ALIS — LAYER 1 of the BFF<->orchestrator boundary: only the front-end may reach :8200.
+# LAYER 2 is the bearer token (app/auth/). Neither is sufficient alone: the token defends
+# against anyone who reaches the port; this rule defends against a leaked token.
+#
+# TEMPLATE: not applied by installation. Set FRONTEND_V4 to the front-end PC's real address, check
+# with `nft -c -f`, and apply using the order in docs/SERVICE-AUTH.md.
+#
+# ── WHY THIS IS SURGICAL, NOT DEFAULT-DENY ──────────────────────────────────
+# policy is ACCEPT and the only DROPs are scoped to tcp dport 8200. This ruleset therefore
+# CANNOT lock anyone out of SSH — :22 is never matched, never dropped, and needs no allow
+# rule to survive. That is deliberate: the box is administered over VPN -> SSH from a remote
+# subnet, and a default-deny mistake puts it beyond reach until someone drives to the office.
+#
+# The security cost is near zero HERE, because every other service on this box already binds
+# 127.0.0.1 (Parse 8100, Qdrant 6333, Redis 6379, Ollama 11434 are all
+# loopback-only). :8200 is the only port that will ever face the network, and sshd is the only
+# other 0.0.0.0 listener. See "Optional hardening" at the bottom for the default-deny variant
+# — do that one WITH CONSOLE ACCESS, not over SSH.
+#
+# ── WHICH ADDRESS IS THE FRONT-END? (this bit is easy to get wrong) ─────────
+# There are TWO different remote parties and they are NOT the same address:
+#   * The FRONT-END BFF  — needs :8200. Lives on the office LAN (for example 192.0.2.0/24), with a
+#                          Tailscale address as the documented FALLBACK path (INSTALLATION.md).
+#   * AN ADMINISTRATOR — needs :22 ONLY. Arrives from a VPN pool that has been observed on
+#                          a DIFFERENT subnet (for example 198.51.100.0/24), not the office LAN.
+# The admin does NOT need :8200 from the network: he SSHes in and reaches it over loopback,
+# which the first rule below always permits. So the VPN subnet gets NO :8200 access, and the
+# admin path survives regardless of which subnet the VPN drops him on. Do not "helpfully" add
+# the VPN range here — that would hand :8200 to every device on the VPN pool.
+
+# ── FILL AT DEPLOY ──────────────────────────────────────────────────────────
+# The front-end PC's LAN address (PRIMARY path, INSTALLATION.md: "LOCAL wire = PRIMARY").
+# A single host, not a subnet: /32. Widening this to the whole LAN would admit every
+# machine in the office, which is exactly what this rule exists to prevent.
+define FRONTEND_V4 = 192.0.2.250        # <-- FILL_AT_DEPLOY: the front-end PC's real IP
+
+# The front-end PC's Tailscale address (FALLBACK path). Leave commented until Tailscale is installed
+# on both machines (INSTALLATION.md defers this to deployment).
+# define FRONTEND_TS = FILL-FRONTEND-TAILSCALE-IP       # <-- FILL_AT_DEPLOY: the front-end PC's real 100.x address
+
+# Idempotent: declare, delete, recreate. Re-applying this file is safe and replaces the table
+# wholesale rather than stacking duplicate rules.
+table inet alis
+delete table inet alis
+
+table inet alis {
+    chain input {
+        # priority filter(0), policy ACCEPT — see "surgical" note above.
+        type filter hook input priority filter; policy accept;
+
+        # 1. LOOPBACK FIRST, ALWAYS. The orchestrator's own box: the proof harness, curl
+        #    health checks, and the admin arriving via SSH all reach :8200 this way. If this
+        #    rule is ever removed, local tooling silently breaks.
+        iif "lo" tcp dport 8200 accept
+
+        # 2. Established flows — so a long-running job's response is never severed mid-answer
+        #    by a rule change applied while it is in flight.
+        ct state established,related tcp dport 8200 accept
+
+        # 3. THE FRONT-END BFF — the only legitimate remote caller of :8200.
+        ip saddr $FRONTEND_V4 tcp dport 8200 accept
+        # ip saddr $FRONTEND_TS tcp dport 8200 accept    # <-- uncomment with Tailscale fallback
+
+        # 4. Everyone else: LOG then DROP.
+        #    Rate-limited so a scanner cannot flood the kernel log (the drop still happens at
+        #    full speed — the limit only throttles the LOGGING, never the enforcement).
+        #    DROP, not REJECT: a silent drop gives a scanner no confirmation the port exists.
+        #    The cost is that a misconfigured front-end sees a TIMEOUT rather than a refusal —
+        #    docs/SERVICE-AUTH.md says so explicitly, because "timeout = firewall, 401 = token"
+        #    is the single most useful piece of deployment triage.
+        tcp dport 8200 limit rate 10/minute burst 5 packets \
+            log prefix "alis-orch-drop: " level warn
+        tcp dport 8200 counter drop
+    }
+}
+
+# ── Optional hardening — NOT part of the staged rule; needs console access ──
+# The above leaves the box's default policy ACCEPT. Everything worth reaching is loopback-bound,
+# so the practical exposure is sshd alone. If you later want true default-deny:
+#
+#   chain input {
+#       type filter hook input priority filter; policy drop;
+#       iif "lo" accept
+#       ct state established,related accept
+#       tcp dport 22 accept                       # <-- MUST come before anything drops
+#       ip saddr $FRONTEND_V4 tcp dport 8200 accept
+#   }
+#
+# Do NOT apply that over SSH. A single mistake — a typo in the :22 rule, a missing
+# established/related accept — ends the session that would let you fix it, on a box that is a
+# drive away. Apply it at the console, or with a `sleep 120 && nft delete table inet alis` dead-man
+# switch armed in a detached shell first.
+#
+# NOTE ALSO: do not add a blanket "iif != lo drop" for the internal ports (8100/6333/6379/
+# 11434). Qdrant and Redis are Docker containers; container-to-container traffic crosses the
+# br-* bridge, not lo, so such a rule can silently break the container stack. They are already
+# loopback-bound at the socket, which is the better control.

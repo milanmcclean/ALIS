@@ -1,0 +1,568 @@
+{
+  "$defs": {
+    "BoundingBox": {
+      "description": "A location on a sheet (PDF user-space coords). Lets markup place annotations and\nlets any consumer point back at exactly where a value was found.",
+      "properties": {
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        },
+        "width": {
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "title": "Height",
+          "type": "number"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "title": "BoundingBox",
+      "type": "object"
+    },
+    "Callout": {
+      "description": "Any notable document element worth capturing.",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/CalloutKind"
+        },
+        "value": {
+          "$ref": "#/$defs/ProvenancedValue_str_"
+        },
+        "location_on_sheet": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BoundingBox"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "title": "Callout",
+      "type": "object"
+    },
+    "CalloutKind": {
+      "enum": [
+        "setback",
+        "building_height",
+        "square_footage",
+        "occupancy",
+        "egress",
+        "parking",
+        "lot_coverage",
+        "fire_rating",
+        "dimension",
+        "annotation",
+        "other"
+      ],
+      "title": "CalloutKind",
+      "type": "string"
+    },
+    "ExtractionMethod": {
+      "description": "How a value came to exist.",
+      "enum": [
+        "vector",
+        "vision",
+        "ocr",
+        "retrieval",
+        "generated",
+        "manual"
+      ],
+      "title": "ExtractionMethod",
+      "type": "string"
+    },
+    "ExtractionSummary": {
+      "description": "Roll-up of how the set was read \u2014 feeds never-fabricate review triage.",
+      "properties": {
+        "sheets_parsed": {
+          "default": 0,
+          "title": "Sheets Parsed",
+          "type": "integer"
+        },
+        "sheets_via_vision": {
+          "default": 0,
+          "title": "Sheets Via Vision",
+          "type": "integer"
+        },
+        "values_flagged_unverified": {
+          "default": 0,
+          "title": "Values Flagged Unverified",
+          "type": "integer"
+        }
+      },
+      "title": "ExtractionSummary",
+      "type": "object"
+    },
+    "Provenance": {
+      "description": "The audit trail for a single value: where it came from and how sure we are.",
+      "properties": {
+        "source_sheet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Sheet"
+        },
+        "source_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Page"
+        },
+        "source_project": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Project"
+        },
+        "source_relpath": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Relpath"
+        },
+        "source_filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Filename"
+        },
+        "source_chunk": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Chunk"
+        },
+        "source_scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Scope"
+        },
+        "method": {
+          "$ref": "#/$defs/ExtractionMethod"
+        },
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "verification": {
+          "$ref": "#/$defs/VerificationState",
+          "default": "unverified"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        }
+      },
+      "required": [
+        "method",
+        "confidence"
+      ],
+      "title": "Provenance",
+      "type": "object"
+    },
+    "ProvenancedValue_bool_": {
+      "properties": {
+        "value": {
+          "title": "Value",
+          "type": "boolean"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "required": [
+        "value",
+        "provenance"
+      ],
+      "title": "ProvenancedValue[bool]",
+      "type": "object"
+    },
+    "ProvenancedValue_float_": {
+      "properties": {
+        "value": {
+          "title": "Value",
+          "type": "number"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "required": [
+        "value",
+        "provenance"
+      ],
+      "title": "ProvenancedValue[float]",
+      "type": "object"
+    },
+    "ProvenancedValue_str_": {
+      "properties": {
+        "value": {
+          "title": "Value",
+          "type": "string"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "required": [
+        "value",
+        "provenance"
+      ],
+      "title": "ProvenancedValue[str]",
+      "type": "object"
+    },
+    "Sheet": {
+      "properties": {
+        "sheet_number": {
+          "title": "Sheet Number",
+          "type": "string"
+        },
+        "sheet_type": {
+          "$ref": "#/$defs/SheetType"
+        },
+        "title_block": {
+          "$ref": "#/$defs/TitleBlock"
+        },
+        "spaces": {
+          "items": {
+            "$ref": "#/$defs/Space"
+          },
+          "title": "Spaces",
+          "type": "array"
+        },
+        "callouts": {
+          "items": {
+            "$ref": "#/$defs/Callout"
+          },
+          "title": "Callouts",
+          "type": "array"
+        },
+        "raw_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw Text"
+        }
+      },
+      "required": [
+        "sheet_number",
+        "sheet_type"
+      ],
+      "title": "Sheet",
+      "type": "object"
+    },
+    "SheetType": {
+      "enum": [
+        "building",
+        "structural",
+        "mechanical",
+        "electrical",
+        "plumbing",
+        "civil",
+        "landscape",
+        "survey",
+        "title",
+        "detail",
+        "other"
+      ],
+      "title": "SheetType",
+      "type": "string"
+    },
+    "Space": {
+      "description": "A room / area on a sheet.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/ProvenancedValue_str_"
+        },
+        "area_sqft": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProvenancedValue_float_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "occupancy_classification": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProvenancedValue_str_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dimensions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProvenancedValue_str_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProvenancedValue_str_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Space",
+      "type": "object"
+    },
+    "TitleBlock": {
+      "description": "The sheet's title block. Each field is provenanced; absent fields are None.",
+      "properties": {
+        "project_name": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProvenancedValue_str_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "project_address": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProvenancedValue_str_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "parcel_apn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProvenancedValue_str_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sheet_number": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProvenancedValue_str_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sheet_title": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProvenancedValue_str_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "document_date": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProvenancedValue_str_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "revision_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProvenancedValue_str_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stamp_present": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProvenancedValue_bool_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "designer_org": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProvenancedValue_str_"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "TitleBlock",
+      "type": "object"
+    },
+    "VerificationState": {
+      "description": "Human review state of a value. Nothing is authoritative until confirmed.",
+      "enum": [
+        "unverified",
+        "human_confirmed",
+        "human_corrected",
+        "flagged"
+      ],
+      "title": "VerificationState",
+      "type": "string"
+    }
+  },
+  "description": "Top-level shared understanding of a document set.",
+  "properties": {
+    "project_id": {
+      "title": "Project Id",
+      "type": "string"
+    },
+    "sheets": {
+      "items": {
+        "$ref": "#/$defs/Sheet"
+      },
+      "title": "Sheets",
+      "type": "array"
+    },
+    "sheet_index": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Sheet Index",
+      "type": "object"
+    },
+    "extraction_timestamp": {
+      "format": "date-time",
+      "title": "Extraction Timestamp",
+      "type": "string"
+    },
+    "extraction_summary": {
+      "$ref": "#/$defs/ExtractionSummary"
+    }
+  },
+  "required": [
+    "project_id",
+    "extraction_timestamp"
+  ],
+  "title": "DocumentSet",
+  "type": "object"
+}

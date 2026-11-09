@@ -1,0 +1,37 @@
+environment: spark
+
+model_endpoint: "http://localhost:8000/v1"           # production engine on the Spark, fill at deploy
+model_name: "FILL_AT_DEPLOY"
+model_no_think: false
+model_min_max_tokens: 512
+
+vision_model_endpoint: "http://localhost:8000/v1"
+vision_model_name: "FILL_AT_DEPLOY"
+
+embedding_endpoint: "http://localhost:8000/v1"
+embedding_model: "FILL_AT_DEPLOY"
+
+vector_store_url: "http://localhost:6333"
+queue_url: "redis://localhost:6379"
+
+paths:
+  incoming: "data/incoming"
+  processed: "data/processed"
+  seed_staging: "data/seed_staging"
+  knowledge_base: "knowledge_base"
+  logs: "logs"
+
+# Off by default. When enabled, a deliberate escalation may reach this one external LLM endpoint.
+airlock:
+  enabled: false
+  allowlist_endpoint: ""
+  spend_cap_usd: 0
+
+secrets_path: "~/.alis-secrets/secrets.env"
+
+gateway:
+  mode: "remote"                            # talk to the orchestrator (office LAN primary)
+  orchestrator_endpoint: "http://FILL_AT_DEPLOY:8200"   # orchestrator's office LAN address:port (Tailscale = documented fallback only)
+  spark_tailscale_host: "FILL_AT_DEPLOY"
+  spark_orchestrator_port: 8200
+  request_timeout_s: 30

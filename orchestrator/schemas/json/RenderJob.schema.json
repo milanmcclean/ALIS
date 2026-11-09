@@ -1,0 +1,220 @@
+{
+  "$defs": {
+    "ExtractionMethod": {
+      "description": "How a value came to exist.",
+      "enum": [
+        "vector",
+        "vision",
+        "ocr",
+        "retrieval",
+        "generated",
+        "manual"
+      ],
+      "title": "ExtractionMethod",
+      "type": "string"
+    },
+    "Provenance": {
+      "description": "The audit trail for a single value: where it came from and how sure we are.",
+      "properties": {
+        "source_sheet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Sheet"
+        },
+        "source_page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Page"
+        },
+        "source_project": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Project"
+        },
+        "source_relpath": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Relpath"
+        },
+        "source_filename": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Filename"
+        },
+        "source_chunk": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Chunk"
+        },
+        "source_scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Scope"
+        },
+        "method": {
+          "$ref": "#/$defs/ExtractionMethod"
+        },
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "verification": {
+          "$ref": "#/$defs/VerificationState",
+          "default": "unverified"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        }
+      },
+      "required": [
+        "method",
+        "confidence"
+      ],
+      "title": "Provenance",
+      "type": "object"
+    },
+    "RefinementType": {
+      "enum": [
+        "photoreal",
+        "relight",
+        "material_change",
+        "upscale",
+        "cleanup",
+        "style_transfer",
+        "other"
+      ],
+      "title": "RefinementType",
+      "type": "string"
+    },
+    "VerificationState": {
+      "description": "Human review state of a value. Nothing is authoritative until confirmed.",
+      "enum": [
+        "unverified",
+        "human_confirmed",
+        "human_corrected",
+        "flagged"
+      ],
+      "title": "VerificationState",
+      "type": "string"
+    }
+  },
+  "properties": {
+    "job_id": {
+      "title": "Job Id",
+      "type": "string"
+    },
+    "source_image_ref": {
+      "title": "Source Image Ref",
+      "type": "string"
+    },
+    "instruction": {
+      "title": "Instruction",
+      "type": "string"
+    },
+    "refinement_type": {
+      "$ref": "#/$defs/RefinementType"
+    },
+    "workflow_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Workflow Ref"
+    },
+    "output_image_ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Output Image Ref"
+    },
+    "provenance": {
+      "$ref": "#/$defs/Provenance"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "job_id",
+    "source_image_ref",
+    "instruction",
+    "refinement_type",
+    "provenance",
+    "created_at"
+  ],
+  "title": "RenderJob",
+  "type": "object"
+}

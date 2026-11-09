@@ -1,0 +1,22 @@
+# ALIS Platform — container stack (Spark compute side).
+# Run from this directory: docker compose up -d
+# Ports bind to localhost only; never exposed publicly.
+# Volumes land in ../../data/ (two levels up = alis-orchestrator/data/).
+
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.13.6
+    ports:
+      - "127.0.0.1:6333:6333"
+    volumes:
+      - ../../data/qdrant:/qdrant/storage
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - ../../data/redis:/data
+    command: redis-server --appendonly yes
+    restart: unless-stopped

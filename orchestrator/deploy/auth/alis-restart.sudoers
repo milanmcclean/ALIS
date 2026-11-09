@@ -1,0 +1,31 @@
+# ALIS — sudoers drop-in: NOPASSWD scoped to ONLY the alis service restart/status.
+#
+# TEMPLATE: not installed by default. Install with a root console open; see INSTALLATION.md.
+#
+# PURPOSE
+# -------
+# This is the ALTERNATIVE to deploy/auth/50-alis-manage-units.rules (the polkit route). Pick
+# ONE. Use this sudoers drop-in if you prefer to keep the existing `sudo -n systemctl restart ...`
+# muscle-memory and tooling working AFTER you remove the broad `(ALL) NOPASSWD: ALL` rule.
+#
+# It grants the service account passwordless sudo for EXACTLY these commands and nothing else, so
+# `sudo -n systemctl restart alis-orchestrator` keeps working once NOPASSWD:ALL is gone.
+#
+# INSTALL (root console open — a bad sudoers file can lock out sudo):
+#   sudo visudo -cf deploy/auth/alis-restart.sudoers        # syntax check FIRST
+#   sudo install -o root -g root -m 0440 deploy/auth/alis-restart.sudoers \
+#        /etc/sudoers.d/alis-restart
+#   sudo visudo -cf /etc/sudoers.d/alis-restart             # re-check in place
+#
+# Then remove the broad rule (see INSTALLATION.md) and verify `sudo -n systemctl restart
+# alis-orchestrator` still returns rc=0.
+
+Cmnd_Alias ALIS_SVC = /usr/bin/systemctl restart alis-orchestrator, \
+                         /usr/bin/systemctl restart alis-parse, \
+                         /usr/bin/systemctl stop alis-orchestrator, \
+                         /usr/bin/systemctl start alis-orchestrator, \
+                         /usr/bin/systemctl status alis-orchestrator, \
+                         /usr/bin/systemctl status alis-parse, \
+                         /usr/bin/systemctl is-active alis-orchestrator
+
+alis ALL=(root) NOPASSWD: ALIS_SVC

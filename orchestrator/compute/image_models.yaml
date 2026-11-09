@@ -1,0 +1,75 @@
+# ALIS Platform — Image Model Manifest (Spark compute side)
+# Swap point for image-generation models, exactly like compute/models.yaml for LLMs.
+# Re-verify tags, sizes, and license status at deploy — do not treat this as up-to-date.
+# VERIFY_AT_DEPLOY: true means fill the actual tag/path when pulling onto the Spark.
+#
+# v2: SCHEDULED, NOT RESIDENT. On the confirmed 128 GB Spark (~109 GB
+# usable), FLUX.1 (12B diffusion transformer, ~12 GB FP4 / ~24 GB BF16) co-resident
+# with the four LLMs is too tight, so it is LOAD-ON-DEMAND for renders: the
+# orchestrator schedules it in for a rendering_refinement job (pausing/evicting the
+# 7B VL model if needed), then releases it. FLUX.1 Schnell (distilled, faster, fewer
+# steps) is the lighter alternative if render latency matters more than edit fidelity.
+
+# ============================================================
+#  ⚠️  COMMERCIAL LICENSE REQUIRED — PROCUREMENT ACTION
+# ------------------------------------------------------------
+#  FLUX.1 Kontext [dev] is licensed for non-commercial use only by default.
+#  A Black Forest Labs commercial license MUST be purchased before client-facing use.
+#  URL: https://blackforestlabs.ai/  (license / enterprise page)
+#  Do NOT deliver rendered images to clients until the license is in place.
+# ============================================================
+
+image_models:
+
+  # --- Primary editing model -------------------------------------------
+  editing:
+    name: "FLUX.1 Kontext [dev]"
+    provider: "Black Forest Labs"
+    hf_repo: "black-forest-labs/FLUX.1-Kontext-dev"
+    VERIFY_AT_DEPLOY: true
+    description: >
+      Image-to-image editing model — preserve geometry/composition while changing
+      lighting, mood, materials, time-of-day, and style. Runs locally, in place of a cloud
+      render-enhancement service.
+    use_case: "rendering_refinement"
+    scheduling: "on_demand"   # NOT resident — scheduled in per render, then released
+    alt_faster: "black-forest-labs/FLUX.1-schnell"   # distilled, fewer steps — lighter/faster option
+    deployment:
+      preferred_variant: "Blackwell FP4 TensorRT"
+      # On the DGX Spark (Blackwell GPU), use the FP4 TensorRT engine for maximum
+      # throughput. FP8 is the fallback if FP4 is unavailable.
+      blackwell_fp4_note: >
+        Build the TensorRT engine at deploy time using ComfyUI-TensorRT or the
+        BFL-provided TRT export script. FP4 targets the Blackwell tensor cores
+        and is roughly 2–3x faster than BF16 at the same quality.
+      fallback_variant: "BF16 safetensors"
+      # 128 GB unified Spark (~109 GB usable): co-residence with the 4 LLMs is tight,
+      # so FLUX is scheduled on-demand (see header). FP4 strongly preferred to keep
+      # the render footprint small (~12 GB) and the swap-in fast.
+      vram_bf16_gb: 24
+      vram_fp4_gb: 12
+    required_files:
+      - "flux1-kontext-dev.safetensors (or TRT engine)"
+      - "ae.safetensors (VAE)"
+      - "clip_l.safetensors (text encoder)"
+      - "t5xxl_fp8_e4m3fn.safetensors (T5 encoder)"
+    license:
+      type: "non-commercial by default"
+      commercial_license_required: true         # ← PROCUREMENT ACTION — see header
+      license_url: "https://blackforestlabs.ai/"
+
+  # --- Upscaler --------------------------------------------------------
+  upscaler:
+    name: "4x-UltraSharp"
+    hf_repo: "Kim2091/4x-UltraSharp"
+    VERIFY_AT_DEPLOY: true
+    description: >
+      4× ESRGAN-class upscaler for client-resolution finishing (2K → 4K, or native
+      render resolution → print/presentation quality). Open weights, permissive license.
+    use_case: "upscale_finishing"
+    deployment:
+      model_file: "4x-UltraSharp.pth"
+      place_in: "ComfyUI/models/upscale_models/"
+    license:
+      type: "open / permissive"
+      commercial_license_required: false

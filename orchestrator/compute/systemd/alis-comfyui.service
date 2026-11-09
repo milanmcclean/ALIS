@@ -1,0 +1,17 @@
+[Unit]
+Description=ALIS image refinement (ComfyUI, loopback only)
+After=network.target
+
+[Service]
+Type=simple
+User=alis
+WorkingDirectory=/opt/alis/comfyui/ComfyUI
+ExecStartPre=/usr/bin/mkdir -p /opt/alis/orchestrator/data/renders/work/input /opt/alis/orchestrator/data/renders/work/output
+ExecStart=/opt/alis/comfyui/venv/bin/python main.py --listen 127.0.0.1 --port 8188 --disable-auto-launch \
+  --input-directory /opt/alis/orchestrator/data/renders/work/input \
+  --output-directory /opt/alis/orchestrator/data/renders/work/output
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

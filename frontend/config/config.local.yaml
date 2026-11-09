@@ -1,0 +1,37 @@
+environment: local
+
+model_endpoint: "http://localhost:1234/v1"          # mirrored networking confirmed working
+model_name: "qwen3-14b"
+model_no_think: true                                 # suppress reasoning trace on calls that don't need it
+model_min_max_tokens: 512                            # floor for real calls; never call with tiny budgets
+
+vision_model_endpoint: "http://localhost:1234/v1"    # local stand-in; real vision model is Spark-side
+vision_model_name: "qwen3-14b"
+
+embedding_endpoint: "http://localhost:1234/v1"
+embedding_model: "text-embedding-nomic-embed-text-v1.5"
+
+vector_store_url: "http://localhost:6333"
+queue_url: "redis://localhost:6379"
+
+paths:
+  incoming: "data/incoming"
+  processed: "data/processed"
+  seed_staging: "data/seed_staging"
+  knowledge_base: "knowledge_base"
+  logs: "logs"
+
+# Off by default. When enabled, a deliberate escalation may reach this one external LLM endpoint.
+airlock:
+  enabled: false
+  allowlist_endpoint: ""
+  spend_cap_usd: 0
+
+secrets_path: "~/.alis-secrets/secrets.env"
+
+gateway:
+  mode: "auto"                              # auto -> in-process on PC (no Spark host), remote once set
+  orchestrator_endpoint: "http://localhost:8200"   # PC fallback (in-process echo client locally)
+  spark_tailscale_host: "FILL_AT_DEPLOY"    # set at deployment
+  spark_orchestrator_port: 8200
+  request_timeout_s: 30

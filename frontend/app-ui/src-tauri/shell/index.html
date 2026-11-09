@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ALIS</title>
+  <style>
+    :root { color-scheme: dark; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      background: #000;
+      color: #b3b3b3;
+      font-family: "Helvetica Neue", Inter, system-ui, Arial, sans-serif;
+      display: flex; align-items: center; justify-content: center; flex-direction: column;
+      letter-spacing: 0.02em;
+    }
+    .mark { width: 220px; opacity: 0.9; margin-bottom: 28px; }
+    .status { font-size: 13px; color: #8c8c8c; letter-spacing: 0.18em; text-transform: uppercase; }
+    .hint { font-size: 12px; color: #5c5c5c; margin-top: 14px; max-width: 420px; text-align: center; line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <!-- Splash + offline fallback. The shell normally navigates straight to the served UI on
+       the configured front-end target; this page is the local asset base shown while
+       connecting, or if the front-end PC can't be reached. -->
+  <img class="mark" src="mark.svg" alt="ALIS" />
+  <div class="status">Connecting to ALIS…</div>
+  <div class="hint">
+    If this persists, the front-end PC may be unreachable. The app connects to the address
+    configured in <b>alis-shell.conf.json</b> (or the <b>ALIS_TARGET</b> override).
+  </div>
+</body>
+</html>

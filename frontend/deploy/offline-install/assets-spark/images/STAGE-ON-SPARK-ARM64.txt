@@ -1,0 +1,3 @@
+# assets-spark/images — ARM64 (aarch64) assets, STAGED ON THE SPARK ONLY.
+# Do NOT populate from this x86_64 PC — arch mismatch is the #1 offline-install failure.
+# Run stage-spark-assets.sh ON THE DGX SPARK (ARM64) to fill this directory.

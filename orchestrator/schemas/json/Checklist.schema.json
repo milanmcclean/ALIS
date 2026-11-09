@@ -1,0 +1,186 @@
+{
+  "$defs": {
+    "ChecklistItem": {
+      "properties": {
+        "requirement_id": {
+          "title": "Requirement Id",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "category": {
+          "$ref": "#/$defs/RequirementCategory"
+        },
+        "satisfied_by_sheet_types": {
+          "items": {
+            "$ref": "#/$defs/SheetType"
+          },
+          "title": "Satisfied By Sheet Types",
+          "type": "array"
+        },
+        "satisfied_by_sheet_titles": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Satisfied By Sheet Titles",
+          "type": "array"
+        },
+        "satisfied_by_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Satisfied By Fields",
+          "type": "array"
+        },
+        "mandatory": {
+          "default": true,
+          "title": "Mandatory",
+          "type": "boolean"
+        },
+        "reference": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reference"
+        }
+      },
+      "required": [
+        "requirement_id",
+        "description",
+        "category"
+      ],
+      "title": "ChecklistItem",
+      "type": "object"
+    },
+    "RequirementCategory": {
+      "enum": [
+        "sheet_required",
+        "data_required",
+        "form_required",
+        "calculation_required",
+        "other"
+      ],
+      "title": "RequirementCategory",
+      "type": "string"
+    },
+    "SheetType": {
+      "enum": [
+        "building",
+        "structural",
+        "mechanical",
+        "electrical",
+        "plumbing",
+        "civil",
+        "landscape",
+        "survey",
+        "title",
+        "detail",
+        "other"
+      ],
+      "title": "SheetType",
+      "type": "string"
+    }
+  },
+  "properties": {
+    "checklist_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Checklist Id"
+    },
+    "title": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Title"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Description"
+    },
+    "example": {
+      "default": false,
+      "title": "Example",
+      "type": "boolean"
+    },
+    "authority_name": {
+      "title": "Authority Name",
+      "type": "string"
+    },
+    "authority_id": {
+      "title": "Authority Id",
+      "type": "string"
+    },
+    "checklist_type": {
+      "title": "Checklist Type",
+      "type": "string"
+    },
+    "version": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Version"
+    },
+    "effective_date": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Effective Date"
+    },
+    "items": {
+      "items": {
+        "$ref": "#/$defs/ChecklistItem"
+      },
+      "title": "Items",
+      "type": "array"
+    }
+  },
+  "required": [
+    "authority_name",
+    "authority_id",
+    "checklist_type"
+  ],
+  "title": "Checklist",
+  "type": "object"
+}

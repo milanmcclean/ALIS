@@ -1,0 +1,11 @@
+# Staged binary assets are produced by the stage-*.sh scripts at build/Spark time —
+# never committed (arch-specific, large). The dirs + markers/placeholders are kept.
+assets-frontend/wheels/*.whl
+assets-frontend/wheels/*.tar.gz
+assets-frontend/images/*.tar
+assets-spark/ollama/*.tgz
+assets-spark/wheels/*
+assets-spark/images/*.tar
+assets-spark/models/*
+!**/.gitkeep
+!**/STAGE-ON-SPARK-ARM64.txt

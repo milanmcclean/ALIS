@@ -1,0 +1,54 @@
+#!/usr/sbin/nft -f
+# =============================================================================
+# egress-firewall.nft — OS-layer egress denylist for the search sandbox.
+# The network "belt": even if the proxy were bypassed, the sandbox cannot reach
+# any internal/private/tailnet address or internal service port. Apply on the
+# sandbox host / the alis-search-egress docker network's chain.
+# VERIFY ON THE SANDBOX HOST (needs root + nftables). The code-layer EgressGuard
+# proves the same denials with no network (test_search_airlock.py: 25/25).
+#
+# Policy: default DROP egress; ALLOW only -> the forward proxy on :8443.
+# =============================================================================
+table inet alis_search {
+  # private / loopback / link-local / CGNAT-tailnet / doc / multicast ranges
+  set deny4 {
+    type ipv4_addr; flags interval
+    elements = {
+      0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16,
+      172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16,
+      198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4
+    }
+  }
+  set deny6 {
+    type ipv6_addr; flags interval
+    elements = { ::1/128, ::/128, fc00::/7, fe80::/10, ff00::/8, 2001:db8::/32 }
+  }
+  # internal service ports — blocked regardless of address
+  set internal_ports {
+    type inet_service
+    elements = { 8200, 6333, 6379, 8000, 8001, 8002, 8003, 8250, 8188, 11434 }
+  }
+
+  chain egress {
+    type filter hook output priority 0; policy drop;
+
+    ct state established,related accept
+
+    # hard-block internal/private/tailnet destinations and internal ports
+    ip  daddr @deny4 drop
+    ip6 daddr @deny6 drop
+    tcp dport @internal_ports drop
+    udp dport @internal_ports drop
+
+    # the ONLY allowed egress: the forward proxy (loopback-pinned) on :8443.
+    # (The proxy itself then reaches ONLY the allowlisted no-log provider over https:443.)
+    ip daddr 127.0.0.1 tcp dport 8443 accept
+
+    # no direct DNS from the sandbox — the proxy resolves (anti-DNS-exfil)
+    udp dport 53 drop
+    tcp dport 53 drop
+
+    # everything else (the open internet, internal hosts) — DROP (fail-closed)
+    counter drop
+  }
+}

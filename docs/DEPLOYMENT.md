@@ -1,0 +1,98 @@
+# Deployment
+
+Three tiers, on separate machines, each with one job. This page shows the shape. [INSTALLATION.md](../INSTALLATION.md) is the install guide, in order.
+
+```mermaid
+flowchart TB
+    subgraph LAN["Office LAN"]
+        subgraph T1["Tier 1 · Client workstations · Windows"]
+            APP["Native shell, or a browser<br/>target_url = FRONTEND-LAN-IP:5174"]
+        end
+        subgraph T2["Tier 2 · Front-end PC · Windows + WSL2"]
+            NET["Mirrored networking or portproxy<br/>opens only :5174"]
+            VITE["alis-frontend · :5174"]
+            UIAPI["alis-uiapi (BFF) · 127.0.0.1:8250"]
+            DB[("SQLite<br/>users, history, sign-off")]
+        end
+        subgraph T3["Tier 3 · Compute node · ARM64 Ubuntu"]
+            NFT["nftables: :8200 from<br/>FRONTEND-LAN-IP only"]
+            ORCH["alis-orchestrator · :8200"]
+            LOCAL["Loopback only<br/>Ollama :11434 · Parse :8100<br/>Qdrant :6333 · Redis :6379"]
+            RO[/"Organization's files, read-only mount"/]
+            SPOOL[/"data/uploads, writable"/]
+        end
+    end
+    ADMIN["Administrator<br/>Tailscale, SSH"]
+    APP -->|":5174"| NET --> VITE -->|"/api"| UIAPI
+    UIAPI --> DB
+    UIAPI -->|"bearer token, :8200"| NFT --> ORCH
+    ORCH --> LOCAL
+    ORCH --> RO
+    ORCH --> SPOOL
+    ADMIN -.->|"SSH"| ORCH
+    ADMIN -.->|"SSH"| UIAPI
+    UIAPI -.->|"fallback only"| NFT
+```
+
+| Tier | Holds | Doesn't hold |
+|---|---|---|
+| Client workstations | An app that opens a window | Any code, data, credential, or VPN |
+| Front-end PC | The UI, BFF, accounts, conversation history, the service token | Models, the index, the organization's files. Uploads pass straight through |
+| Compute node | Models, indexes, jobs, the upload spool, the read-only source | User accounts |
+
+## Configuration points
+
+Everything per-deployment is a value you set, never a constant in the code.
+
+| Value | Where | Set to |
+|---|---|---|
+| `target_url` | `alis-shell.conf.json` beside `SET-OFFICE-ADDRESS.bat` | `http://FRONTEND-LAN-IP:5174` |
+| `FRONTEND_V4` | `/etc/alis-orch.nft` | One real front-end address, never a subnet |
+| `ORCH_URL` | Environment variable for `install-frontend.sh`, written into `alis-uiapi.service` | `http://SPARK-LAN-IP:8200` |
+| `ALIS_ORCH_TOKEN` | `~/.alis-secrets/secrets.env` on the compute node, `/etc/alis/uiapi.env` on the front-end PC | The 43-character service token, carried by hand |
+| `source_root` | `config/config.spark.yaml` | The read-only mount |
+| `INGEST_EXCLUSIONS_FILE` | `deploy.config` | Optional. The list of documents ingest must never re-add. Empty means none |
+| `upload:` | `config/config.spark.yaml` | Optional. Limits and retention. The defaults are in `app/uploads/policy.py` |
+
+Reserve both LAN addresses in DHCP, because the firewall and `target_url` depend on them.
+
+## Network paths
+
+- **Users to the front end:** office LAN, :5174. WSL2 isn't reachable from the LAN by default, so this needs [WSL2-LAN-ACCESS.md](WSL2-LAN-ACCESS.md), validated from a second PC.
+- **BFF to orchestrator:** office LAN. Tailscale is a documented fallback.
+- **Administrator:** Tailscale, for SSH. Users never use it.
+
+Release qualification uses `./build.sh` (add `--qualify` when disposable Redis/Qdrant must be present). Those suites never restart production services.
+
+## Updating
+
+| Component | How | Downtime |
+|---|---|---|
+| Orchestrator | `orchestrator/deploy/redeploy-orchestrator.sh` | One restart |
+| Front-end PC | The offline installer from a checkout of this repository, then restart its two units | One restart |
+| Client workstations | Nothing: the app loads the UI from the front-end PC | None |
+
+### Redeploying the orchestrator
+
+From a checkout, on the machine with the repository:
+
+```bash
+git archive HEAD orchestrator | ssh compute-node 'W=$(mktemp -d /tmp/alis-deploy.XXXX); tar x -C "$W"; bash "$W/orchestrator/deploy/redeploy-orchestrator.sh" --source "$W/orchestrator"; rc=$?; rm -rf "$W"; exit $rc'
+```
+
+That's a dry run, and it changes nothing. Add `--apply` to deploy. The script:
+
+1. Checks that the existing `.venv` can import the main dependencies and upload modules. It installs no packages. A missing dependency outside that list surfaces at restart, and the rollback in step 6 handles it.
+2. Backs up the tree's code, config, and git history to `~/alis-backups/`.
+3. Syncs the code directories, then restarts the service using the scoped sudo rule.
+4. Verifies health, token enforcement, `/docs` off, and the upload route.
+5. Confirms the secrets file, systemd unit, deployed config, and every curated point are unchanged.
+6. Rolls itself back on any failure, and exits non-zero.
+
+To name a deployment's tree, unit, collection, secrets path, and exclusion list, copy `deploy.config.example` to `deploy.config` and pass `--deploy-config`. To roll back later, on the compute node:
+
+```bash
+bash ~/alis-orchestrator/deploy/redeploy-orchestrator.sh --rollback ~/alis-backups/orchestrator-TIMESTAMP.tgz
+```
+
+It never writes `.venv`, `data/`, `logs/`, `.git`, `docs/`, or `config/config.spark.yaml`. It writes `config/ingest_exclusions.txt` only when `INGEST_EXCLUSIONS_FILE` names a list. It doesn't restart OCR. It has been tested on a throwaway copy of an older running tree, with a stand-in for `systemctl`, including the failed-deploy rollback.

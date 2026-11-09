@@ -1,0 +1,29 @@
+[package]
+name = "alis-shell"
+version = "0.1.0"
+description = "ALIS — thin native desktop shell that loads the served front-end UI from a configurable target."
+authors = ["ALIS"]
+edition = "2021"
+
+# The native shell is deliberately tiny: it resolves a connection target and opens a
+# native window pointing at the served UI. It does NOT bundle the app (the front-end PC
+# stays the single source of truth, so users' apps never go stale).
+
+[lib]
+name = "alis_shell_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

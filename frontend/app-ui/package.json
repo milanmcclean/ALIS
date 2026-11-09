@@ -1,0 +1,38 @@
+{
+  "name": "alis-app-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "ALIS — bespoke user-facing front-end (skeleton).",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build && vite build -c vite.admin.config.ts",
+    "preview": "vite preview",
+    "test": "node --test tests/uploads.test.ts tests/connectors.test.ts tests/auth.test.ts tests/plan-review.test.ts tests/request.test.ts tests/jobs.test.ts tests/models.test.ts tests/progress-contract.test.ts",
+    "test:connectors-ui": "node tests/connectors.browser.mjs",
+    "test:workflows-ui": "node tests/workflows.browser.mjs",
+    "test:uploads-ui": "node tests/uploads.browser.mjs",
+    "test:admin-ui": "node tests/admin.browser.mjs",
+    "test:integration": "node tests/integration.browser.mjs",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/react": "18.3.12",
+    "@types/react-dom": "18.3.1",
+    "@vitejs/plugin-react": "4.3.4",
+    "autoprefixer": "10.4.20",
+    "playwright": "^1.61.1",
+    "postcss": "8.4.49",
+    "tailwindcss": "3.4.17",
+    "typescript": "5.6.3",
+    "vite": "5.4.11",
+    "@tauri-apps/cli": "^2"
+  }
+}

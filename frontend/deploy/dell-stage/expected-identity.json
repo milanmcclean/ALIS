@@ -1,0 +1,21 @@
+{
+  "qualified_release": "SOURCE.txt:source_sha",
+  "frontend_source_revision": "cb29c7b430f1c38f09239378a6c15fbf9a213746",
+  "backend_source_revision": "4cd3d66cae7bfe05552f337f2374ca7182095682",
+  "quality_source_revision": "da8222c10da4eeae7a6072a983bea8c09ac3f4da",
+  "spa": {
+    "frontend/app-ui/dist/index.html": "9e7f1fc688c606bee4383c583405513cf28f84e45029645040e36c009e7ed062",
+    "frontend/app-ui/dist/assets/index-D0QLCSdB.js": "f8578862528b489c08a60c3bd3302cc19e55537da470b3d67bff0a2279cf9b02",
+    "frontend/app-ui/dist/assets/index-BzEjWoZo.css": "25d2617f6b4867647ee3a5353bb146d234431c91491ddfc6b11ed7fec2e72106",
+    "frontend/app-ui/dist/brand-mark.png": "30242536151fe6cecc2d2f88150e155ce4a5debab5e6eac188f2025f93d8401d"
+  },
+  "locked_design": {
+    "js_asset": "/assets/index-D0QLCSdB.js",
+    "css_asset": "/assets/index-BzEjWoZo.css",
+    "ground": "#000000",
+    "paper": "#111111",
+    "ink": "#f5f5f5",
+    "markers": ["wordmark", "label-caps", "daylight-field"]
+  }
+}
+

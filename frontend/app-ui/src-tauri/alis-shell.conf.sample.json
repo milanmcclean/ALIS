@@ -1,0 +1,9 @@
+{
+  "_comment": "SAMPLE deploy config for the ALIS native shell. Copy to alis-shell.conf.json next to the installed app (or set env ALIS_TARGET). Changing target_url here re-points the app WITHOUT a rebuild.",
+
+  "_in_office_client": "Default for users: the front-end PC's LAN address (zero setup — open app, it works). Set the real LAN IP/hostname at deploy.",
+  "target_url": "http://192.0.2.20:5174",
+
+  "_advanced_remote_note": "ADMIN/ADVANCED: not the default, not needed for in-office users. See INSTALLATION.md.",
+  "target_url_tailscale": ""
+}

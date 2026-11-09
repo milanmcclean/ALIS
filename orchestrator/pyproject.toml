@@ -1,0 +1,22 @@
+[project]
+name = "alis-orchestrator"
+version = "0.1.0"
+description = "ALIS compute-node orchestrator, parser, agents, and retrieval"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "bcrypt>=5.0.0",
+    "email-validator>=2.3.0",
+    "ezdxf>=1.4.4",
+    "fastapi>=0.138.1",
+    "openai>=2.44.0",
+    "pdfplumber>=0.11.10",
+    "pyjwt>=2.13.0",
+    "pymupdf>=1.27.2.3",
+    "pyyaml>=6.0.3",
+    "qdrant-client>=1.18.0",
+    "redis>=8.0.1",
+    "requests>=2.34.2",
+    "streamlit>=1.58.0",
+    "uvicorn>=0.49.0",
+]

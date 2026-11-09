@@ -1,0 +1,48 @@
+# Office HTTPS terminator for the Dell WSL2 front-end.
+# TLS terminates here. The BFF stays on 127.0.0.1:8250. Preview, if still used,
+# should bind 127.0.0.1:5174. Ordinary staff use this origin; Tailscale stays
+# administrator SSH, not a user path.
+#
+# Fill FILE_SERVER root, tls cert paths, and the office host before use.
+# Isolated tests use office_http.py instead of requiring Caddy on the build Mac.
+
+{
+	auto_https disable_redirects
+}
+
+https://OFFICE_HOST {
+	tls /etc/alis/tls/office.crt /etc/alis/tls/office.key
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+	}
+
+	encode gzip
+	request_body {
+		max_size 280MB
+	}
+
+	handle /api* {
+		reverse_proxy 127.0.0.1:8250 {
+			header_up Host {host}
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-For {http.request.remote.host}
+			flush_interval -1
+			transport http {
+				read_timeout 45m
+				write_timeout 45m
+			}
+		}
+	}
+
+	handle {
+		root * /home/mccleansvc/mcclean-frontend/app-ui/dist
+		try_files {path} /index.html
+		file_server
+	}
+}

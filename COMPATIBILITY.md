@@ -1,0 +1,39 @@
+# Compatibility
+
+These are the versions ALIS has actually run on. Anything not listed here is untested, not unsupported.
+
+## Front-end host
+
+| Component | Version |
+|---|---|
+| Windows | 11 Pro 25H2, build 26200, x64 |
+| WSL | 2.7.11, mirrored networking |
+| Distro | Ubuntu 26.04 LTS, with systemd |
+| Python | 3.12 in the BFF's `.venv`. The distro's own Python 3.14 isn't used |
+| Node | 22.23 |
+| uv | 0.11.32 |
+
+**Status:** installed and started on this stack, with an existing account database migrated. The UI and the BFF have each run there, the BFF against a copy of that database. **Not yet validated:** reaching the UI from a second PC on the office LAN, the BFF talking to the orchestrator with a real token, and a client workstation.
+
+Ubuntu 24.04 is what the kit was first written for. The scripts handle both, but this stack is the only front-end host they've run on. The kit's Node is 26.
+
+## Compute node
+
+| Component | Version |
+|---|---|
+| Hardware | NVIDIA DGX Spark, ARM64 |
+| OS | Ubuntu 24.04.4 |
+| Driver | 580.159.03, CUDA 13.0 |
+| Serving | Ollama 0.32 |
+
+**Status:** the orchestrator, parser, agents, and retrieval have run here with real models at hardware commissioning. Hardware/model gates G1–G5 have not been re-run; installed chat models are not implied resident. Production installation of the current source is not completed. The redeploy script has run only on a throwaway copy of an older tree.
+
+## Build and CI
+
+`./build.sh` passes on GitHub's `ubuntu-latest` with Python 3.12 and Node 26. Node 22.18 or newer is required.
+
+## Not yet run
+
+- The native shell on a client workstation. The installer builds on Windows.
+- `INSTALL-frontend.bat`, the portproxy path of the LAN script, and the client install scripts.
+- Windows versions older than 11 22H2, which would use the portproxy path.

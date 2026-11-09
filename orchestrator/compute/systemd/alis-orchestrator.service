@@ -1,0 +1,16 @@
+[Unit]
+Description=ALIS Orchestrator (FastAPI/uvicorn)
+After=network.target docker.service
+
+[Service]
+Type=simple
+User=alis
+WorkingDirectory=/opt/alis/orchestrator
+Environment=ALIS_CONFIG=spark
+Environment=PYTHONPATH=/opt/alis/orchestrator
+ExecStart=/opt/alis/orchestrator/.venv/bin/python -m uvicorn app.server.main:app --host 127.0.0.1 --port 8200
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

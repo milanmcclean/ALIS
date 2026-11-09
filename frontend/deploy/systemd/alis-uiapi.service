@@ -1,0 +1,21 @@
+# ALIS BFF / UI-API (:8250) — auth + history + job proxy to the orchestrator.
+[Unit]
+Description=ALIS UI API (BFF, FastAPI/uvicorn :8250)
+After=network-online.target alis-orchestrator.service
+Wants=network-online.target alis-orchestrator.service
+
+[Service]
+Type=simple
+User=alis
+WorkingDirectory=/opt/alis/frontend
+Environment=ALIS_CONFIG=local
+# ALIS_ORCH_TOKEN goes here (mode 0600), never in this unit.
+EnvironmentFile=-/etc/alis/uiapi.env
+Environment=ALIS_ORCH_URL=http://localhost:8200
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/bash /opt/alis/frontend/app-ui/server/run.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

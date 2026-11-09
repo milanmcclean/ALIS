@@ -1,0 +1,24 @@
+# ALIS front-end PC -- sudoers drop-in: NOPASSWD scoped to ONLY the two front-end services.
+#
+# install-frontend.sh installs this as /etc/sudoers.d/alis-frontend-restart after a visudo check,
+# with the service account on the last line replaced by the installing user. The installed name has
+# no dot because sudo skips drop-ins whose names contain one.
+#
+# The user can run exactly these commands without a password. They include what the admin console's
+# restart buttons run (app-ui/server/adminsvc.py), so no broad sudo rule is needed. Name one unit
+# per command, with no ".service" suffix; anything else still asks for a password.
+#
+# Undo: sudo rm /etc/sudoers.d/alis-frontend-restart
+
+Cmnd_Alias ALIS_FRONTEND_SVC = /usr/bin/systemctl restart alis-uiapi, \
+                                  /usr/bin/systemctl restart alis-frontend, \
+                                  /usr/bin/systemctl stop alis-uiapi, \
+                                  /usr/bin/systemctl stop alis-frontend, \
+                                  /usr/bin/systemctl start alis-uiapi, \
+                                  /usr/bin/systemctl start alis-frontend, \
+                                  /usr/bin/systemctl status alis-uiapi, \
+                                  /usr/bin/systemctl status alis-frontend, \
+                                  /usr/bin/systemctl is-active alis-uiapi, \
+                                  /usr/bin/systemctl is-active alis-frontend
+
+alis ALL=(root) NOPASSWD: ALIS_FRONTEND_SVC

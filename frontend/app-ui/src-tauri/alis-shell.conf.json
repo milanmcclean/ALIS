@@ -1,0 +1,5 @@
+{
+  "_comment": "ALIS native shell — connection target. Set at DEPLOY; no rebuild needed to change it. Precedence: env ALIS_TARGET > this file's target_url > compiled default (http://127.0.0.1:5174).",
+  "target_url": "http://127.0.0.1:5174",
+  "target_url_tailscale": ""
+}

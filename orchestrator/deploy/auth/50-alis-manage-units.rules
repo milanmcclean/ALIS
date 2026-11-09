@@ -1,0 +1,41 @@
+// ALIS — polkit rule: let the service user manage ONLY the alis-* units without a password.
+//
+// TEMPLATE: not installed by default. Install with a root console open; see INSTALLATION.md.
+//
+// WHY THIS EXISTS
+// ---------------
+// Today the box carries `(ALL) NOPASSWD: ALL` in sudoers, so the only way to restart the
+// orchestrator non-interactively is `sudo -n systemctl restart alis-orchestrator`. A bare
+// `systemctl restart alis-orchestrator` (no sudo) FAILS — there is no interactive polkit
+// agent for a headless SSH session, so it blocks on auth and times out ("Connection timed out").
+//
+// When the operator removes NOPASSWD:ALL (the lockdown), `sudo -n systemctl restart ...` stops
+// working too. This polkit rule is the clean replacement: it grants the service account the
+// manage-units action for the alis-* units ONLY, so a plain `systemctl restart
+// alis-orchestrator` works directly — no sudo, no password, no broad privilege.
+//
+// Polkit >= 0.106 (this box runs polkit 124) reads JS rules from /etc/polkit-1/rules.d/.
+//
+// INSTALL (on-site, console open):
+//   sudo install -o root -g root -m 0644 deploy/auth/50-alis-manage-units.rules \
+//        /etc/polkit-1/rules.d/50-alis-manage-units.rules
+//   sudo systemctl restart polkit
+//   # verify as the service user, over SSH:
+//   systemctl restart alis-orchestrator   # should now succeed with NO sudo and NO prompt
+//
+// SCOPE: start/stop/restart of alis-orchestrator.service and alis-parse.service, for user
+// "alis" only. Every other unit and every other user is unaffected (polkit falls through
+// to its defaults). This rule grants NO shell, NO file access, NO other systemctl verb.
+
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        subject.user == "alis") {
+        var unit = action.lookup("unit");
+        if (unit == "alis-orchestrator.service" || unit == "alis-parse.service") {
+            var verb = action.lookup("verb");
+            if (verb == "start" || verb == "stop" || verb == "restart") {
+                return polkit.Result.YES;
+            }
+        }
+    }
+});

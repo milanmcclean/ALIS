@@ -1,0 +1,85 @@
+environment: local
+
+model_endpoint: "http://localhost:1234/v1"
+model_name: "qwen3-14b"
+model_no_think: true
+model_min_max_tokens: 512
+
+vision_model_endpoint: "http://localhost:1234/v1"
+vision_model_name: "qwen3-14b"
+vision_backend: "stub"
+
+embedding_endpoint: "http://localhost:1234/v1"
+embedding_model: "text-embedding-nomic-embed-text-v1.5"
+
+vector_store_url: "http://localhost:6333"
+vector_store_backend: "stub"      # stub=lexical in-memory; qdrant=live Qdrant (container up)
+
+queue_url: "redis://localhost:6379"
+queue_backend: "memory"           # memory=in-process; redis=live Redis (container up)
+# Explicit recovery consumer; keep false unless preserved queue state was reviewed.
+queue_runner_enabled: false
+queue_runner_poll_s: 0.5
+result_retention_s: 1209600
+
+paths:
+  incoming: "data/incoming"
+  processed: "data/processed"
+  seed_staging: "data/seed_staging"
+  knowledge_base: "knowledge_base"
+  logs: "logs"
+
+# Off by default. When enabled, a deliberate escalation may reach this one external LLM endpoint.
+airlock:
+  enabled: false
+  allowlist_endpoint: ""
+  spend_cap_usd: 0
+
+# Extra task-agent modules, as dotted names importable from the service's sys.path. Paths aren't accepted, and
+# nothing outside this list and app/agents/tasks/ is imported. See docs/EXTENDING.md.
+agent_modules: []
+
+# A deployment's own checklists, as JSON or YAML files beside the shipped example in config/checklists/.
+# Real checklists are deployment data, so keep this directory untracked. Relative paths start at this
+# project's root; config/checklists.local/ is already ignored by git. Empty means only the example.
+checklists_dir: ""
+
+secrets_path: "~/.alis-secrets/secrets.env"
+
+# BFF<->orchestrator service boundary — see config.spark.yaml for the full note.
+# The LIMIT LOGIC here is identical to production; only the NUMBERS differ, tuned so the proof
+# harness (scripts/test_service_auth.py) can exercise both limiters in seconds without either
+# tripping the other. Production values live in config.spark.yaml. Do NOT copy these to Spark.
+service_auth:
+  auth_fail_max: 20          # headroom: the harness's ~6 bad-credential cases must all reach 401
+  auth_fail_window_s: 60     # short so a rerun is not blocked for 15 min
+  job_submit_max: 5          # low so the runaway guard trips after a handful of cheap requests
+  job_submit_window_s: 60
+  read_max: 600
+  read_window_s: 60
+  health_max: 60
+  health_window_s: 60
+
+image_backend: "stub"         # stub on PC; comfyui on Spark
+comfyui_endpoint: "http://localhost:8188"  # FILL_AT_DEPLOY on Spark
+
+# Web-search airlock (SECOND egress) — built to docs/WEB-SEARCH-SECURITY.md.
+# OFF by default (admin-enable). Backend = third-party snippet API + NO-LOG
+# enterprise provider, named here as the 2nd trusted egress; our own forward proxy
+# in front (the agent holds NO provider credential — the proxy does).
+search_airlock:
+  enabled: false                       # admin-enable only; model never opens it
+  # BACKEND = self-hosted SearXNG on the Spark (free, ZERO third-party query disclosure), confined
+  # behind this airlock + searxng-egress-firewall.nft. The agent reaches ONLY the local SearXNG
+  # (LocalEndpointGuard); SearXNG's own web egress is public-only (PublicEgressGuard / nftables).
+  provider: "searxng"                  # 'searxng' | 'placeholder' (snippet-API seam, back-compat)
+  searxng_url: "http://127.0.0.1:8888" # LOCAL SearXNG instance (deploy-time; localhost-only)
+  provider_host: "FILL_AT_DEPLOY"      # (unused for searxng; kept for the placeholder seam)
+  allow_hosts: []                      # optional extra allowlisted hosts (proxy/provider)
+  # provider credential is read from secrets (NOT here, NOT by the agent); proxy injects it
+  caps:
+    max_query_chars: 256
+    max_fetches_per_query: 3
+    per_session_budget: 15
+    per_day_budget: 100
+    spend_cap_usd: 5

@@ -1,0 +1,6 @@
+# ALIS user roster — authorizes self-registration (NOT accounts).
+# Format: email[,Display Name[,role]]   # '#' lines ignored. Copy to roster.csv and edit.
+# Seed before deploy:  ~/alis-frontend/.venv/bin/python seed_roster.py roster.csv
+user1@example.com,Example User,user
+user1@example.com,Second User,user
+# add one line per user; role defaults to 'member' (use 'admin' sparingly)

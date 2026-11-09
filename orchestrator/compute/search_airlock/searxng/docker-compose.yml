@@ -1,0 +1,29 @@
+# SearXNG — deployment stand-up. A CONFINED component behind the search airlock.
+# Bind to LOCALHOST only (the airlock reaches it; it is NOT exposed on the network).
+# SearXNG's OWN egress is constrained by searxng-egress-firewall.nft (public-only) applied to
+# this container's network on the host. Mirrors the existing Qdrant/Redis localhost-only pattern.
+#
+# Run on the Spark (ARM64) at deploy:  docker compose up -d
+services:
+  searxng:
+    image: searxng/searxng@sha256:11ffedd387dc9cf99e881250c67861470384e55194a86f76df76aa0034a28a1a   # pinned digest 2026-07-13 (was :latest, VERIFY_AT_DEPLOY)
+    container_name: alis-searxng
+    ports:
+      - "127.0.0.1:8888:8888"            # LOCALHOST ONLY — airlock-reachable, not network-exposed
+    volumes:
+      - ./settings.yml:/etc/searxng/settings.yml:ro
+    environment:
+      - SEARXNG_BIND_ADDRESS=127.0.0.1
+      - SEARXNG_BASE_URL=http://127.0.0.1:8888/
+    restart: unless-stopped
+    # Egress confinement is enforced at the HOST network layer (searxng-egress-firewall.nft):
+    # SearXNG may reach PUBLIC engines only — never loopback/RFC1918/link-local/tailnet 100.64-10/
+    # internal ports (orchestrator :8200, Qdrant :6333, Redis, vLLM, BFF :8250). Apply the nft
+    # ruleset to this container's egress chain on the host before relying on web search.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp

@@ -1,0 +1,35 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks
+        run: |
+          curl -fsSL -o gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tgz" | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks
+      - name: Scan history
+        run: ./gitleaks git . --no-banner --redact
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
+      - run: ./build.sh --qualify
+        env:
+          ALIS_REQUIRE_EPHEMERAL: "1"
+      - name: Check deployment files
+        run: |
+          sudo visudo -cf orchestrator/deploy/auth/alis-restart.sudoers
+          sudo visudo -cf frontend/deploy/auth/alis-frontend-restart.sudoers
+          pwsh -NoProfile -Command '$t=$null;$e=$null;$null=[System.Management.Automation.Language.Parser]::ParseFile("frontend/deploy/offline-install/wsl-lan-expose.ps1",[ref]$t,[ref]$e);$e;exit $e.Count'

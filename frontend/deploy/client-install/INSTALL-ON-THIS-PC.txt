@@ -1,0 +1,50 @@
+###############################################################################
+#                                                                             #
+#   INSTALL ALIS ON THIS PC                                                 #
+#   Install the app, set the office address, then sign up. ~5 minutes.       #
+#                                                                             #
+#   This PC must be on the office network.                                    #
+#                                                                             #
+###############################################################################
+
+
+   1.  INSTALL THE ALIS APP.
+       On the USB, open the  installer  folder, copy the ALIS file
+       (ends in  .msi ) to this PC, and DOUBLE-CLICK it. Click Next / Install
+       through it. If Windows asks "allow this app?", click Yes / Allow. Close.
+
+
+   2.  SET THE OFFICE ADDRESS.
+       In this same USB folder, double-click  SET-OFFICE-ADDRESS.bat .
+       Click Yes if Windows asks for permission. Wait for [ OK ].
+       (Skip this and ALIS opens to a blank error, because it looks
+       for the office on this PC.)
+
+
+   3.  OPEN "ALIS".
+       It's in the Start menu (and maybe a new Desktop icon). Open it — it
+       connects to the office by itself. Nothing to type.
+
+
+   4.  SIGN UP.
+       - Click "Create your account".
+       - Enter the WORK EMAIL (must be on the organization roster -- if it's rejected
+         as "not authorized", that email still needs to be added).
+       - Choose a password (at least 10 characters). Set once; it's theirs.
+       - Done -- they're in.
+       (Forgot a password later? Contact the administrator -- nothing is
+        emailed; resets are done by hand and given in person.)
+
+
+-------------------------------------------------------------------------------
+ BEFORE YOU LEAVE THE DESK
+-------------------------------------------------------------------------------
+   Double-click  CHECK-IT-WORKS.bat  (in this same folder). It confirms
+   all three: the app is installed, it has the office address, AND this PC can
+   reach the office over the network. Wait for the green check.
+-------------------------------------------------------------------------------
+
+
+   Recap: install ALIS  ->  set the office address  ->  open ALIS  ->  sign up  ->  run the checker.  The hard part (building the
+   installer) was already done once, at home.
+###############################################################################
