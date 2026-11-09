@@ -59,5 +59,5 @@ in-page from `/api/admin/ui/console.js` and is not a remote script host. It does
 `http:`/`https:` hosts. The office front-end origin must be set in `alis-shell.conf.json` or
 `ALIS_TARGET`. HTTP LAN origins still work as `'self'` of that loaded URL; mixed-origin fetches do
 not. HTTPS termination in front of the BFF is an owner-controlled deployment prerequisite, not a
-shell workaround. This is not a Windows hardware qualification: the shell has not yet been run
-against the front-end host from a client workstation.
+shell workaround. This is not a Windows hardware qualification. The precise Windows run is in
+`HARDWARE_ACCEPTANCE.md`.
