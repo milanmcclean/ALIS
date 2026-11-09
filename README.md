@@ -208,13 +208,14 @@ Every extracted or retrieved value is a `ProvenancedValue`: the value plus metho
 | Ingestion, OCR, embedding, grounded query | Prior throwaway-copy run on the target hardware, with the curated index proven unchanged by digest. Not a current OCR-job or embedding-job pass |
 | Browser to BFF to orchestrator | Prior tunnel run through the front-end host's UI and BFF: sign-in, capabilities, plan review, model switching, and the admin console. Automated BFF two-user owner-scoping exists; that is not complete multi-user security acceptance |
 | Security negatives | Automated, with a real server and real HTTP where it matters |
-| **Front-end host deployment** | **Installed and started on the target WSL2/Ubuntu 26.04 host**, with an existing account database migrated. **Not yet validated** over the office LAN or end to end |
+| **Compute node deployment** | **Installed:** release `db23ad0`, one orchestrator, background runner disabled. Health verified at installation. See [VALIDATION.md](VALIDATION.md) |
+| **Front-end host deployment** | **Installed** on the target WSL2/Ubuntu 26.04 host, on the existing account database, which was migrated in place. At installation, the UI and the UI API answered health checks, the SQLite integrity check passed, and existing accounts and data were kept. **Not yet validated** over the office LAN or end to end |
 | **Native shell** | Installer builds; **not yet verified** on a client workstation |
 | **Windows scripts** | The LAN script's mirrored networking and boot task have run on the target; the result is **not yet validated from a second PC**. The install launcher, portproxy path, and client scripts have **never yet run** |
 | Web-search airlock | Pipeline tested. **Not offered in the app:** its route returns canned placeholder text, so the UI doesn't show it |
 | Output quality | **Not yet judged by a domain reviewer** on the current model tier |
-| Job queue, cancel, crash recovery | Claim-generation fencing is in this source. Independently tested: the previous live-claim stall duplicate (LEASE-1), upload-strand, and claim-strand cases pass on disposable Redis. Execution is at-least-once. An interruption of 15 seconds or more can let a stale generation and a current generation both run side effects; only the current generation persists. Background queue runner remains off. Production installation of this source is not completed |
-| Hardware/model gates G1–G5 | Not completed on current production: G1 a Qwen3 30B answer, G2 a Qwen3-VL sheet read, G3 Nemotron-Parse OCR of a synthetic PDF, G4 embedding a disposable corpus, G5 starting Nemotron 120B on vLLM. Chat models are not implied resident, and vLLM is not a current serving proof |
+| Job queue, cancel, crash recovery | Claim-generation fencing is in this source. Independently tested: the previous live-claim stall duplicate (LEASE-1), upload-strand, and claim-strand cases pass on disposable Redis. Execution is at-least-once. An interruption of 15 seconds or more can let a stale generation and a current generation both run side effects; only the current generation persists. Background queue runner remains off, as installed. These cases were tested on disposable Redis, not in production |
+| Hardware/model gates G1–G5 | **Not yet run** on the installed release ([VALIDATION.md](VALIDATION.md)): G1 a Qwen3 30B answer, G2 a Qwen3-VL sheet read, G3 Nemotron-Parse OCR of a synthetic PDF, G4 embedding a disposable corpus, G5 starting Nemotron 120B on vLLM. Chat models are not implied resident, and vLLM is not a current serving proof |
 
 ## Build
 
@@ -252,6 +253,7 @@ Settings come from `config/config.<env>.yaml`, selected by `ALIS_CONFIG`. Tracke
 | [SECURITY.md](SECURITY.md) | Trust boundaries and hardening |
 | [INSTALLATION.md](INSTALLATION.md) | Installing, in order, with the firewall and privilege hardening |
 | [COMPATIBILITY.md](COMPATIBILITY.md) | The versions this has run on, and what hasn't been tried |
+| [VALIDATION.md](VALIDATION.md) | What the production installation verified, how this source relates to it, and the G1–G5 records |
 | [docs/ADD-A-BACKEND.md](docs/ADD-A-BACKEND.md), [docs/SERVICE-AUTH.md](docs/SERVICE-AUTH.md), [docs/AUTH.md](docs/AUTH.md), [docs/ADMIN.md](docs/ADMIN.md), [docs/READ-ONLY-SOURCE.md](docs/READ-ONLY-SOURCE.md), [docs/WEB-SEARCH-SECURITY.md](docs/WEB-SEARCH-SECURITY.md), [docs/WSL2-LAN-ACCESS.md](docs/WSL2-LAN-ACCESS.md) | Focused references |
 
 ## Known limitations
@@ -270,7 +272,7 @@ Settings come from `config/config.<env>.yaml`, selected by `ALIS_CONFIG`. Tracke
 - **D-3 — upload requeue loop.** While another generation holds an ingest job's key, the upload worker can requeue in a tight loop and emit a burst of errors for up to 15 seconds, then continue.
 - **While Redis is down, `/health` may return an error instead of a structured unavailable state.** It does not report healthy.
 - **Two-user data scoping is implemented and unit-tested on the BFF.** Independent multi-user security acceptance is not complete.
-- **Production installation of this source is not completed.** Staging, G1–G5, and an owner-authorized apply have not been run for it.
+- **Installed, not hardware-qualified.** The release runs in production and passed its health checks at installation, but G1–G5 have not been run on it, and neither the office LAN path nor the Windows shell has been validated. [VALIDATION.md](VALIDATION.md) has what was checked, and how this source relates to the installed release.
 - **Chunked upload has run in a real browser through a dropped connection and a reload, with a 300 MiB file over a tunnel,** not on a production network, and nothing near the 5 GiB limit has been tried. Uploads at or below 256 MiB still restart if the connection drops.
 - **A bulk ingest is only as good as the review behind it.** The exclusion manifest and the application-data filter stop what they name, not what nobody has looked at, so a real `--full` over the whole source root refuses to run without `--reviewed`, set after reading its `--dry-run`.
 

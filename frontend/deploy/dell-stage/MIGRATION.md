@@ -1,6 +1,6 @@
 # Dell SQLite migration report
 
-Observed live database (`LIVE_BASELINE.md`):
+Live database before this release:
 
 - Path: `/home/mccleansvc/mcclean-frontend/app-ui/server/data/uiapi.db`
 - Size ~312 KB, mode `777`, journal `delete`, `PRAGMA user_version=0`
@@ -27,3 +27,7 @@ integrity_check is `ok`.
 
 Required production migrations declared by the release manifest: none.
 Required operational step: backup, then mode correction, then start.
+
+Applied at installation: the startup migration added `account_requests`, the
+integrity check passed, and existing users and data were kept. See `VALIDATION.md`
+at the repository root.

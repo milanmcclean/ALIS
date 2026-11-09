@@ -13,7 +13,7 @@ These are the versions ALIS has actually run on. Anything not listed here is unt
 | Node | 22.23 |
 | uv | 0.11.32 |
 
-**Status:** installed and started on this stack, with an existing account database migrated. The UI and the BFF have each run there, the BFF against a copy of that database. **Not yet validated:** reaching the UI from a second PC on the office LAN, the BFF talking to the orchestrator with a real token, and a client workstation.
+**Status:** the release is installed on this stack, running on the existing account database, which was migrated in place. At installation, the UI and the BFF answered health checks and the database passed its integrity check ([VALIDATION.md](VALIDATION.md)). **Not yet validated:** reaching the UI from a second PC on the office LAN, the BFF talking to the orchestrator with a real token, and a client workstation.
 
 Ubuntu 24.04 is what the kit was first written for. The scripts handle both, but this stack is the only front-end host they've run on. The kit's Node is 26.
 
@@ -25,8 +25,9 @@ Ubuntu 24.04 is what the kit was first written for. The scripts handle both, but
 | OS | Ubuntu 24.04.4 |
 | Driver | 580.159.03, CUDA 13.0 |
 | Serving | Ollama 0.32 |
+| Redis | 7.4.9 |
 
-**Status:** the orchestrator, parser, agents, and retrieval have run here with real models at hardware commissioning. Hardware/model gates G1–G5 have not been re-run; installed chat models are not implied resident. Production installation of the current source is not completed. The redeploy script has run only on a throwaway copy of an older tree.
+**Status:** release `db23ad0` is installed here, with one orchestrator and the background runner disabled, and it passed its health checks at installation ([VALIDATION.md](VALIDATION.md)). The orchestrator, parser, agents, and retrieval ran here with real models at hardware commissioning. Hardware/model gates G1–G5 have not been run on the installed release; installed chat models are not implied resident. The redeploy script's own tests use a throwaway copy of an older tree.
 
 ## Build and CI
 
