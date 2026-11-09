@@ -88,6 +88,12 @@ sudo -E bash frontend/deploy/dell-stage/apply-to-existing.sh
 sudo systemctl start mcclean-uiapi.service mcclean-frontend.service
 ```
 
+   Then run `post-install-acceptance.sh` (read-only by default). A unit reports
+   active before it listens, so a health request sent straight after start can be
+   refused. The acceptance run first waits up to `ALIS_ACCEPTANCE_READY_TIMEOUT`
+   seconds (default 60) for the origin and BFF to answer, and stops with both
+   endpoints' last status if they don't.
+
 7. HTTPS cut-over is separate. Fill host and certificate paths in
    `overlay/caddy/Caddyfile.office-https`, bind preview to loopback
    (`ALIS_UI_BIND=127.0.0.1` in the frontend drop-in), publish :443, keep

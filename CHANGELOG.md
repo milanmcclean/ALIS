@@ -11,6 +11,7 @@
 - **A queued job is re-checked at the moment it runs,** so a withdrawn capability cannot execute.
 - **Spark redeploy keeps live overlay files** (models list, spark config, ingest exclusions). Throwaway-tested. Not production-applied from this snapshot.
 - **Dell frontend/BFF staging pack:** hashed pack, apply, rollback, preserve excludes, owner-only SQLite modes. Disposable and apply-refusal tested. Production Dell apply is not authorized from this snapshot.
+- **Post-install acceptance waits for the services to answer,** for up to `ALIS_ACCEPTANCE_READY_TIMEOUT` seconds (default 60), because a unit is reported active before it listens. If they don't answer, it stops with each endpoint's last status. Not in the installed package.
 
 - **Sign-in by username or email,** matched without regard to case, with lockouts kept in the database and an admin who can clear them.
 - **Per-user isolation:** settings, connectors, connected accounts, and secrets belong to one user. Secrets are encrypted per user and never returned. The admin's old ability to read any job is gone, and a user's review queue holds only their own results.

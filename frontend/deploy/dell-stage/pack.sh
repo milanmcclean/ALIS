@@ -116,7 +116,9 @@ Do not apply twice. Do not set APPLY_START=1 to start a tree that is already app
 A second apply is refused while $DEST.alis-applied exists. Rollback first.
 SQLite 700/600 is correct-sqlite-mode.sh with CONFIRM=I_HAVE_A_VERIFIED_BACKUP, not apply.
 
-Post-install acceptance (after services are up; default is read-only):
+Post-install acceptance (default is read-only). Units report active before they
+listen, so it first waits up to ALIS_ACCEPTANCE_READY_TIMEOUT seconds (default 60)
+for the origin and BFF to answer, and stops with their last status if they don't:
   bash "$PACK/frontend/deploy/dell-stage/post-install-acceptance.sh"
 EOF
 

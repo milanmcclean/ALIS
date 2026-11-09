@@ -70,7 +70,7 @@ Recorded at hardware commissioning. Installed models load on demand; they are no
 | Parsing | PyMuPDF 1.27, pdfplumber 0.11, ezdxf 1.4 |
 | Front end | React 18, TypeScript, Vite 5, Tailwind 3 on :5174; FastAPI, SQLite, bcrypt, httpx on 127.0.0.1:8250 |
 | Native shell | Tauri 2 (Rust, WebView2). Bundles no UI: it opens a window on the served one |
-| Test and CI | 100 suites in `./build.sh` without GPU. Suites that need disposable Redis/Qdrant skip unless `--qualify`. `./build.sh --live` adds 4 owner-gated live-service suites. gitleaks, Playwright |
+| Test and CI | 101 suites in `./build.sh` without GPU. Suites that need disposable Redis/Qdrant skip unless `--qualify`. `./build.sh --live` adds 4 owner-gated live-service suites. gitleaks, Playwright |
 
 ## Models and routing
 

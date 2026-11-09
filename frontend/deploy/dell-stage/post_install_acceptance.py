@@ -185,6 +185,41 @@ def sqlite_count(db: Path, table: str) -> int | None:
         return None
 
 
+def wait_ready(http: Http, api: Http, timeout_s: float, interval_s: float = 1.0) -> bool:
+    """Wait until the origin serves / and the BFF answers /api/health, both with HTTP 200.
+
+    systemd reports a unit active as soon as its process starts, before it listens, so a run
+    straight after `systemctl start` can see a refused connection. Read-only GETs, bounded by
+    timeout_s; 0 skips the wait. Readiness is only that both answer: the suite checks content."""
+    if timeout_s <= 0:
+        return True
+    started = time.monotonic()
+    deadline = started + timeout_s
+    probes = (("origin /", http, "/"), ("BFF /api/health", api, "/api/health"))
+    last: dict[str, str] = {}
+    while True:
+        ready = True
+        for label, client, path in probes:
+            status, _, body = client.call("GET", path, timeout=max(0.5, min(5.0, deadline - time.monotonic())))
+            if status == 200:
+                last[label] = "HTTP 200"
+            else:
+                ready = False
+                reason = body[:120].decode("utf-8", "replace") if status in (598, 599) else ""
+                last[label] = f"HTTP {status}" + (f" ({reason})" if reason else "")
+        waited = time.monotonic() - started
+        if ready:
+            return check("0", "origin and BFF answer", True, f"after {waited:.1f}s")
+        if time.monotonic() + interval_s > deadline:
+            break
+        time.sleep(interval_s)
+    detail = "; ".join(f"{label}: {state}" for label, state in last.items())
+    check("0", f"origin and BFF answer within {timeout_s:g}s", False,
+          f"{detail}. Nothing else was checked. See: systemctl status mcclean-uiapi.service "
+          "mcclean-frontend.service; journalctl -u mcclean-uiapi.service -n 50")
+    return False
+
+
 def readonly_suite(http: Http, api: Http, args: argparse.Namespace) -> None:
     expected = env("ALIS_ACCEPTANCE_EXPECTED_SHA", QUALIFIED)
     dest = Path(args.dest) if args.dest else None
@@ -560,6 +595,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--pack", default=env("ALIS_ACCEPTANCE_PACK"))
     parser.add_argument("--ca", default=env("ALIS_ACCEPTANCE_CA"))
     parser.add_argument("--insecure", action="store_true", default=env("ALIS_ACCEPTANCE_TLS_INSECURE") == "1")
+    parser.add_argument("--ready-timeout", type=float, default=float(env("ALIS_ACCEPTANCE_READY_TIMEOUT", "60")),
+                        help="seconds to wait for the origin and BFF to answer before checking; 0 does not wait")
     return parser.parse_args()
 
 
@@ -575,11 +612,13 @@ def main() -> int:
     else:
         print("  suite=JOBS (writes and submits work to the installed orchestrator)")
     print("  write/jobs require separate owner confirmation; passwords are not printed")
+    print(f"  ready-timeout={args.ready_timeout:g}s")
     http = Http(args.origin, ca=args.ca, insecure=args.insecure)
     api = Http(args.api, ca=args.ca, insecure=args.insecure)
-    readonly_suite(http, api, args)
-    write_suite(http, args)
-    jobs_suite(http, args)
+    if wait_ready(http, api, args.ready_timeout):
+        readonly_suite(http, api, args)
+        write_suite(http, args)
+        jobs_suite(http, args)
     print(f"\n{len(PASSED)} passed, {len(FAILED)} failed, {len(SKIPPED)} skipped")
     if FAILED:
         print("FAILED:")
