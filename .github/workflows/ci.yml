@@ -25,6 +25,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "26"
+      - name: Install the browser for the UI integration test
+        working-directory: frontend/app-ui
+        run: npm ci --no-audit --no-fund --loglevel=error && npx playwright install --with-deps chromium
       - run: ./build.sh --qualify
         env:
           ALIS_REQUIRE_EPHEMERAL: "1"

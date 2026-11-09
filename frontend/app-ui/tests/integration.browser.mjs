@@ -88,8 +88,10 @@ const bff = start('uv', ['run', '--project', 'frontend', 'python', 'frontend/app
   ALIS_HARNESS_PORT: String(BFF_PORT),
 })
 const bffReady = waitFor(bff, /READY /)
+// NO_COLOR: Vite colours its banner when CI is set, which splits "Local:" with escape codes.
 const ui = start('npx', ['vite', 'preview', '--host', '127.0.0.1', '--port', String(UI_PORT), '--strictPort'], {
   ALIS_UI_API: `http://127.0.0.1:${BFF_PORT}`,
+  NO_COLOR: '1',
 }, UI)
 const uiReady = waitFor(ui, /Local:/)
 
