@@ -191,6 +191,10 @@ orch.cfg, orch.resolve, orch.retriever, orch.failures, orch.last_job, orch._resu
 orch.queue = SimpleNamespace(update=lambda j: None, processed=0)
 real_choice = model_mod.choice_for
 model_mod.choice_for = lambda c, m: calls.append(m) or m
+real_fits = model_mod.require_fits
+# run_job's admission check reads free memory from the kernel. Supply it, as for the inventory above,
+# so these routing checks don't depend on how much memory the test host has free.
+model_mod.require_fits = lambda c, name, memory=None: real_fits(c, name, memory=lambda: (121.0, 70.0))
 done = orch.run_job(job("Which models are loaded?", model="chat:two"))
 check("through the orchestrator, the job completes without a model or retrieval", done.status == JobStatus.completed and not calls and not NoAgent.called, str(done.log))
 check("and doesn't claim a model answered", "model:" not in done.provenance_summary, done.provenance_summary)
@@ -198,5 +202,6 @@ done = orch.run_job(job("What is the ceiling height at Varrow Way?", model="chat
 check("a document question still goes to the documents, on the chosen model", NoAgent.called and calls == ["chat:two"] and "model: chat:two" in done.provenance_summary, str(done.log))
 check("document jobs are never taken over", system_info.for_job(job("what can you do", application=ApplicationType.document_ingest), cfg) is None)
 model_mod.choice_for = real_choice
+model_mod.require_fits = real_fits
 server.shutdown()
 print(f"=== test_system_info: PASS ({len(PASSED)} checks) ===")
