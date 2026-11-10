@@ -587,8 +587,12 @@ def s_outage_dispatch(h, name, db, r):
              {"op": "submit", "id": "dark"}, {"op": "sleep", "s": 3}, {"op": "submit", "id": "lit-later"},
              {"op": "sleep", "s": 16}, {"op": "done"}]
     p = Proc(h, name, db, steps)
-    time.sleep(8)
-    check(name, "the job is still unresolved during the outage", rec(r, "dark").get("status") == "queued")
+    # Observe from the submission, not from process start: start-up time varies by host, and
+    # the outage lasts 11 s from the enqueue.
+    p.wait_for("submit dark", 60)
+    time.sleep(4)
+    check(name, "the job is still unresolved during the outage", rec(r, "dark").get("status") == "queued",
+          str(rec(r, "dark").get("status")))
     p.join()
     state = wait_resolved(r, "dark", 5)
     check(name, "the same running process resolves it after the outage, without a restart",
@@ -730,7 +734,11 @@ def s_two_live(h, name, db, r):
               + [{"op": "submit", "id": j, "mode": "slow:6"} for j in busy]
               + [{"op": "submit", "id": "waiting"}, {"op": "sleep", "s": 14}, {"op": "done"}])
     p2 = Proc(h, name, db, [{"op": "lifespan"}, {"op": "sleep", "s": 13}, {"op": "done"}])
-    time.sleep(4)
+    # Observe once both processes are live and the job is queued, not at a fixed time from process
+    # start: start-up time varies by host, and the busy jobs free a worker 6 s after submission.
+    p1.wait_for("submit waiting", 60)
+    p2.wait_for("lifespan entered", 60)
+    time.sleep(1)
     check(name, "work queued behind a busy live process stays owned by it",
           rec(r, "waiting").get("status") == "queued" and r.hget("alis:queue:http:owner", "waiting") is not None,
           str(rec(r, "waiting").get("status")))

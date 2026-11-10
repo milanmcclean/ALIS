@@ -72,7 +72,7 @@ built here isn't byte-identical to an installed one.
 | UI build output | Byte-identical to the front-end package's `dist` and `dist-admin` files |
 | Compute node redeploy script | Byte-identical |
 | Front-end deployment tooling | `apply-to-existing.sh` no longer names a file this tree doesn't ship. `pack.sh` records the frontend commit from `HEAD`, and its STARTUP and ROLLBACK text is corrected. `post_install_acceptance.py` waits for readiness |
-| Tests, CI, documentation | Fixtures use fictional names. Two tests no longer depend on the build host. One comment in the job lifecycle test is reworded. CI installs a browser. The documentation is corrected. Internal process documents, release-packaging tooling, and tests tied to the engineering history aren't published |
+| Tests, CI, documentation | Fixtures use fictional names. Two tests no longer depend on the build host. In the job lifecycle test, two checks are timed from the job's submission rather than from process start, which made them fail on slower hosts, and one comment is reworded. CI installs a browser. The documentation is corrected. Internal process documents, release-packaging tooling, and tests tied to the engineering history aren't published |
 
 Everything changed here beyond the installed releases is in tooling, tests, CI and documentation. None of it changes
 application behaviour, and none of it is installed.
