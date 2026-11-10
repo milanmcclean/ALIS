@@ -17,7 +17,7 @@ LOG="$(mktemp)"; trap 'rm -f "$LOG"' EXIT
 run() { # dir, label, command...
   local d="$1" l="$2"; shift 2
   if (cd "$ROOT/$d" && "$@" >"$LOG" 2>&1); then echo "  ok    $l"
-  else echo "  FAIL  $l"; grep -F '[FAIL]' "$LOG"; tail -15 "$LOG"; fail=1; fi
+  else echo "  FAIL  $l"; grep -F '[FAIL]' "$LOG" || true; tail -15 "$LOG"; fail=1; fi
 }
 export ALIS_CONFIG=local PYTHONPATH=.
 if [ "$QUALIFY" = 1 ]; then
