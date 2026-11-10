@@ -15,39 +15,13 @@
 
 Nothing leaves the machines it runs on. Example modules such as checklist checking sit on top of these capabilities and can be replaced.
 
-```mermaid
-flowchart LR
-    subgraph WS["Client workstation"]
-        SHELL["Native shell or browser"]
-    end
-    subgraph FE["Front-end host · Windows + WSL2"]
-        UI["React UI · :5174"]
-        BFF["BFF · 127.0.0.1:8250<br/>accounts, history, sign-off"]
-    end
-    subgraph CN["Compute node · NVIDIA DGX Spark"]
-        ORCH["Orchestrator · :8200<br/>jobs, ingestion, agents"]
-        AGENTS["Agent pipeline<br/>Reasoner → Researcher → Executor"]
-        PARSER["Parse stack<br/>text layer, OCR, DXF"]
-        LLM["LLM tiers<br/>Ollama · vLLM"]
-        OCR["Nemotron-Parse · :8100"]
-        REDIS[("Redis<br/>job state, ingest lane")]
-        KB[("Qdrant<br/>curated collection")]
-        SESS[("Qdrant<br/>session collections")]
-        SRC[/"Source files<br/>read-only mount"/]
-    end
-    SHELL -->|LAN| UI
-    UI -->|/api| BFF
-    BFF -->|"bearer token, one allowed host"| ORCH
-    ORCH --> REDIS
-    ORCH --> AGENTS
-    ORCH -->|"streamed ingest"| PARSER
-    AGENTS --> LLM
-    AGENTS -->|read only| KB
-    AGENTS --> SESS
-    PARSER --> OCR
-    PARSER --> SESS
-    SRC -.->|"curated ingest, run deliberately"| KB
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/alis_system_dark.gif">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/alis_system_light.gif">
+  <img src="docs/images/alis_system_light.gif" alt="ALIS architecture, animated. Workstations open the React UI on the front-end PC, whose loopback-only BFF keeps users and history in SQLite and calls the DGX Spark compute node on :8200 with a bearer token. There, the orchestrator runs the agent pipeline over Ollama and vLLM, keeps job state in Redis, reads uploads sheet by sheet into per-chat Qdrant collections with Nemotron-Parse for scanned sheets, and only reads the curated collection. Other machines are blocked at :8200.">
+</picture>
+
+*The animation steps through five flows: a question, an upload, curated ingest, a blocked connection, and administration. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes the same paths in text.*
 
 ![Streaming ingestion in the UI: sheets appear as they are read, on a fictional sample document set](docs/images/ingestion.png)
 
