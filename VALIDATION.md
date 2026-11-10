@@ -10,7 +10,7 @@ the repository.
 | Installed | Yes, release `3457c5b` | Yes, the release package for `db23ad0` |
 | Health verified | Yes, at installation | Yes, at installation, and again when the compute release changed |
 | Automated tests | `./build.sh --qualify` passes in CI | The same run |
-| Hardware and model qualified | **No.** G1–G5 have not been run | The Windows shell is not qualified |
+| Hardware and model qualified | **No.** G1 was run once, on 2026-11-09, against an invalid criterion and is not qualified; G2–G5 have not been run | The Windows shell is not qualified |
 | Production-ready | **Not claimed.** It runs under the limits in the [README](README.md#known-limitations) until G1–G5 close | The same |
 | Public-facing ready | **No** | **No** |
 
@@ -79,11 +79,11 @@ application behaviour, and none of it is installed.
 
 ## Hardware and model gates (G1–G5)
 
-None has been run on the installed release. A gate is open until an accepted record is added here.
+None has passed on the installed release. A gate is open until an accepted record is added here.
 
 | Gate | Checks | Status |
 |---|---|---|
-| G1 | Qwen3 30B answers a general question through Ollama | Not yet run |
+| G1 | Qwen3 30B answers one question from the index through the installed orchestrator (general assist in knowledge Q&A mode), with citations | Run once on 2026-11-09 against an invalid criterion; not qualified. Record below |
 | G2 | Qwen3-VL 32B reads one sheet image | Not yet run |
 | G3 | Nemotron-Parse OCR of a synthetic PDF | Not yet run |
 | G4 | Embedding a disposable evaluation corpus, never the curated collection | Not yet run |
@@ -96,6 +96,26 @@ A gate's record states:
 - the observed results, sanitized;
 - the decision (passed, failed or deferred) and its date;
 - the limitations and the remaining work.
+
+### G1, 2026-11-09: not qualified, the criterion was invalid
+
+- Environment: the compute node's installed release `3457c5b`; Ollama serving `qwen3:30b-a3b-instruct-2507-q8_0`
+  with every layer on the GPU.
+- Procedure: one `general_assist` job, submitted directly to the orchestrator, whose instruction asked the model
+  to reply with a fixed token and nothing else.
+- Observed: the model loaded in about five seconds and served four chat completions for the job. The application
+  then refused to return an answer, as designed: plain chat answers only from retrieved passages, nothing is
+  retrieved for an echo instruction, and an ungrounded answer is never invented. The job ended flagged for review
+  with "0 passages retrieved". No evidence record was written by the run; the independent read-only assessment is
+  kept locally.
+- Decision (2026-11-10): failed on its own criterion, and the criterion was invalid. The run showed that the model
+  loads and generates on the node, and nothing about retrieval or grounding. G1 stays open.
+- Correction: G1 is now defined as one question the index can answer, asked in knowledge Q&A mode, passing on a
+  completed answer that carries the expected token and cites a source. `orchestrator/scripts/quality/hardware_gate_g1.py`
+  runs it on the node, refuses echo instructions before sending anything, submits exactly once, and writes an
+  evidence record for every run.
+- Limitations: no memory peak was captured, because `nvidia-smi` reports nothing usable on the unified-memory node.
+  The runner samples `/proc/meminfo` and the model server's residency instead.
 
 The Windows shell has its own procedure, which has not been run:
 [HARDWARE_ACCEPTANCE.md](frontend/app-ui/src-tauri/HARDWARE_ACCEPTANCE.md) and

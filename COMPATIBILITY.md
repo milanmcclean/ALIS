@@ -27,7 +27,7 @@ Ubuntu 24.04 is what the kit was first written for. The scripts handle both, but
 | Serving | Ollama 0.32 |
 | Redis | 7.4.9 |
 
-**Status:** release `3457c5b` is installed here with `redeploy-orchestrator.sh`, with one orchestrator and the background runner disabled. It passed its health checks at installation, and the Redis queues and the curated collection were unchanged by it ([VALIDATION.md](VALIDATION.md)). The orchestrator, parser, agents, and retrieval ran here with real models at hardware commissioning. Hardware/model gates G1–G5 have not been run on the installed release; installed chat models are not implied resident.
+**Status:** release `3457c5b` is installed here with `redeploy-orchestrator.sh`, with one orchestrator and the background runner disabled. It passed its health checks at installation, and the Redis queues and the curated collection were unchanged by it ([VALIDATION.md](VALIDATION.md)). The orchestrator, parser, agents, and retrieval ran here with real models at hardware commissioning. Hardware/model gates G1–G5 have not been passed on the installed release (G1 was run once against an invalid criterion, see [VALIDATION.md](VALIDATION.md)); installed chat models are not implied resident.
 
 ## Build and CI
 
