@@ -7,8 +7,8 @@ the repository.
 
 | Level | Compute node | Front-end host |
 |---|---|---|
-| Installed | Yes, release `db23ad0` | Yes, the accepted release package |
-| Health verified | Yes, at installation | Yes, at installation |
+| Installed | Yes, release `3457c5b` | Yes, the release package for `db23ad0` |
+| Health verified | Yes, at installation | Yes, at installation, and again when the compute release changed |
 | Automated tests | `./build.sh --qualify` passes in CI | The same run |
 | Hardware and model qualified | **No.** G1–G5 have not been run | The Windows shell is not qualified |
 | Production-ready | **Not claimed.** It runs under the limits in the [README](README.md#known-limitations) until G1–G5 close | The same |
@@ -16,15 +16,31 @@ the repository.
 
 ## Production installation
 
-Installed and accepted on 2026-11-09. These checks come from that installation's acceptance; this repository did
-not re-run them.
+These checks come from each installation's acceptance; this repository did not re-run them.
 
-**Compute node, release `db23ad0`:**
+**Compute node, release `3457c5b`, installed and accepted on 2026-11-09.** It replaced `db23ad0` and brought in the
+[job lifecycle](docs/ARCHITECTURE.md#job-lifecycle).
+- Installed with `redeploy-orchestrator.sh`, whose own verification passed. A backup of the previous release was kept
+  for rollback.
+- Exactly one orchestrator process, running the new code. `/health` answered 200 with the service token and 401
+  without, and reported every configured service up.
+- The job dispatcher's reconciler was running, with no jobs registered. The optional background queue runner is
+  disabled.
+- The Redis lanes, their order, and every job record were unchanged by the installation. Nothing was run, drained,
+  acknowledged or cancelled.
+- The curated Qdrant collection was unchanged, by point digest, with 768-dimension cosine vectors, and the session
+  collections were intact.
+- The front-end host's BFF reached the new orchestrator with its service token. The BFF's database was unchanged.
+
+No job was submitted as part of this installation. The lifecycle's behaviour under crashes, restarts and stalls comes
+from the automated suites, run on disposable Redis.
+
+**Compute node, release `db23ad0`, installed on 2026-11-09 and since replaced:**
 - Exactly one orchestrator process, healthy. The optional background queue runner is disabled.
 - Redis 7.4.9 with no active claims after installation.
 - The Qdrant collections are healthy, with 768-dimension cosine vectors.
 
-**Front-end host, the accepted release package:**
+**Front-end host, the release package for `db23ad0`, installed and accepted on 2026-11-09:**
 - The UI and the UI API (the BFF) both answered their health checks with HTTP 200.
 - The SQLite integrity check passed.
 - The BFF's startup migration added `account_requests`.
@@ -45,19 +61,20 @@ isn't in the installed package.
 
 ## Source correspondence
 
-The installed release is commit `db23ad0` of the engineering repository. This repository's history starts fresh,
-so no commit here is that commit, and a package built here isn't byte-identical to the installed one. The
-application code is the same:
+The installed releases are commits of the engineering repository: `3457c5b` on the compute node, and `db23ad0` for the
+front-end host's package. `3457c5b` changes only orchestrator code and tests relative to `db23ad0`, so both hosts run
+the application code below. This repository's history starts fresh, so no commit here is either commit, and a package
+built here isn't byte-identical to an installed one.
 
-| Area | Compared with `db23ad0` |
+| Area | Compared with the installed releases |
 |---|---|
 | Application code: orchestrator, parser, agents, retrieval, BFF, UI | Byte-identical, except four files whose code is identical and whose comments or docstrings differ: `frontend/app-ui/server/main.py`, `frontend/app-ui/src/lib/connectors.ts`, `frontend/app-ui/src/lib/jobs.ts`, `orchestrator/training/rag/hybrid.py` |
-| UI build output | Byte-identical to the release package's `dist` and `dist-admin` files |
+| UI build output | Byte-identical to the front-end package's `dist` and `dist-admin` files |
 | Compute node redeploy script | Byte-identical |
 | Front-end deployment tooling | `apply-to-existing.sh` no longer names a file this tree doesn't ship. `pack.sh` records the frontend commit from `HEAD`, and its STARTUP and ROLLBACK text is corrected. `post_install_acceptance.py` waits for readiness |
-| Tests, CI, documentation | Fixtures use fictional names. Two tests no longer depend on the build host. CI installs a browser. The documentation is corrected. Internal process documents and tests tied to the engineering history aren't published |
+| Tests, CI, documentation | Fixtures use fictional names. Two tests no longer depend on the build host. One comment in the job lifecycle test is reworded. CI installs a browser. The documentation is corrected. Internal process documents, release-packaging tooling, and tests tied to the engineering history aren't published |
 
-Everything changed here after the installed release is in tooling, tests, CI and documentation. None of it changes
+Everything changed here beyond the installed releases is in tooling, tests, CI and documentation. None of it changes
 application behaviour, and none of it is installed.
 
 ## Hardware and model gates (G1–G5)

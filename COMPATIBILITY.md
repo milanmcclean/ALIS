@@ -13,7 +13,7 @@ These are the versions ALIS has actually run on. Anything not listed here is unt
 | Node | 22.23 |
 | uv | 0.11.32 |
 
-**Status:** the release is installed on this stack, running on the existing account database, which was migrated in place. At installation, the UI and the BFF answered health checks and the database passed its integrity check ([VALIDATION.md](VALIDATION.md)). **Not yet validated:** reaching the UI from a second PC on the office LAN, the BFF talking to the orchestrator with a real token, and a client workstation.
+**Status:** the release is installed on this stack, running on the existing account database, which was migrated in place. At installation, the UI and the BFF answered health checks and the database passed its integrity check ([VALIDATION.md](VALIDATION.md)). The BFF reaches the installed compute node with its service token. **Not yet validated:** reaching the UI from a second PC on the office LAN, and a client workstation.
 
 Ubuntu 24.04 is what the kit was first written for. The scripts handle both, but this stack is the only front-end host they've run on. The kit's Node is 26.
 
@@ -27,7 +27,7 @@ Ubuntu 24.04 is what the kit was first written for. The scripts handle both, but
 | Serving | Ollama 0.32 |
 | Redis | 7.4.9 |
 
-**Status:** release `db23ad0` is installed here, with one orchestrator and the background runner disabled, and it passed its health checks at installation ([VALIDATION.md](VALIDATION.md)). The orchestrator, parser, agents, and retrieval ran here with real models at hardware commissioning. Hardware/model gates G1–G5 have not been run on the installed release; installed chat models are not implied resident. The redeploy script's own tests use a throwaway copy of an older tree.
+**Status:** release `3457c5b` is installed here with `redeploy-orchestrator.sh`, with one orchestrator and the background runner disabled. It passed its health checks at installation, and the Redis queues and the curated collection were unchanged by it ([VALIDATION.md](VALIDATION.md)). The orchestrator, parser, agents, and retrieval ran here with real models at hardware commissioning. Hardware/model gates G1–G5 have not been run on the installed release; installed chat models are not implied resident.
 
 ## Build and CI
 
