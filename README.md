@@ -178,18 +178,18 @@ Every extracted or retrieved value is a `ProvenancedValue`: the value plus metho
 
 | Component | Status |
 |---|---|
-| Orchestrator, parser, agents, retrieval | Prior hardware commissioning with real models and a real document set. Offline `./build.sh` covers parser, agents, and retrieval. Hardware/model gates G1–G5 have not been re-run |
+| Orchestrator, parser, agents, retrieval | Prior hardware commissioning with real models and a real document set. Offline `./build.sh` covers parser, agents, and retrieval. G1 has since passed on the installed release; G2–G5 have not been re-run |
 | Ingestion, OCR, embedding, grounded query | Prior throwaway-copy run on the target hardware, with the curated index proven unchanged by digest. Not a current OCR-job or embedding-job pass |
 | Browser to BFF to orchestrator | Prior tunnel run through the front-end host's UI and BFF: sign-in, capabilities, plan review, model switching, and the admin console. Automated BFF two-user owner-scoping exists; that is not complete multi-user security acceptance |
 | Security negatives | Automated, with a real server and real HTTP where it matters |
-| **Compute node deployment** | **Installed:** release `3457c5b`, one orchestrator, background runner disabled. At installation, health checks passed, the new job dispatcher was serving, and the Redis queues, job records and curated collection were unchanged. See [VALIDATION.md](VALIDATION.md) |
+| **Compute node deployment** | **Installed:** release `73425a2`, one orchestrator, background runner disabled. At installation, health checks passed, the job dispatcher was serving, and the Redis queues, job records and curated collection were unchanged; G1 then passed on it. See [VALIDATION.md](VALIDATION.md) |
 | **Front-end host deployment** | **Installed** on the target WSL2/Ubuntu 26.04 host, on the existing account database, which was migrated in place. At installation, the UI and the UI API answered health checks, the SQLite integrity check passed, and existing accounts and data were kept. The UI API reaches the installed compute node with its service token. **Not yet validated** over the office LAN or end to end |
 | **Native shell** | Installer builds; **not yet verified** on a client workstation |
 | **Windows scripts** | The LAN script's mirrored networking and boot task have run on the target; the result is **not yet validated from a second PC**. The install launcher, portproxy path, and client scripts have **never yet run** |
 | Web-search airlock | Pipeline tested. **Not offered in the app:** its route returns canned placeholder text, so the UI doesn't show it |
 | Output quality | **Not yet judged by a domain reviewer** on the current model tier |
 | Job queue, cancel, crash recovery | HTTP jobs have one owner each, are reconciled, and are never re-run automatically ([job lifecycle](docs/ARCHITECTURE.md#job-lifecycle)). Tested with real processes, killed workers, Redis stalls and concurrent submissions. The queue runner's claim-generation fencing is tested separately: the previous live-claim stall duplicate (LEASE-1), upload-strand, and claim-strand cases pass. The runner remains off, as installed. All of this ran on disposable Redis; production jobs are not part of the installation evidence |
-| Hardware/model gates G1–G5 | **Not yet passed** on the installed release ([VALIDATION.md](VALIDATION.md); G1 was run once against an invalid criterion): G1 a Qwen3 30B answer grounded in the index, with citations, G2 a Qwen3-VL sheet read, G3 Nemotron-Parse OCR of a synthetic PDF, G4 embedding a disposable corpus, G5 starting Nemotron 120B on vLLM. Chat models are not implied resident, and vLLM is not a current serving proof |
+| Hardware/model gates G1–G5 | **G1 passed** on the installed release on 2026-11-10 ([VALIDATION.md](VALIDATION.md)): a Qwen3 30B answer grounded in the index, with citations. **G2–G5 not yet run:** G2 a Qwen3-VL sheet read, G3 Nemotron-Parse OCR of a synthetic PDF, G4 embedding a disposable corpus, G5 starting Nemotron 120B on vLLM. Chat models are not implied resident, and vLLM is not a current serving proof |
 
 ## Build
 
@@ -246,7 +246,7 @@ Settings come from `config/config.<env>.yaml`, selected by `ALIS_CONFIG`. Tracke
 - **D-3 — upload requeue loop.** While another generation holds an ingest job's key, the upload worker can requeue in a tight loop and emit a burst of errors for up to 15 seconds, then continue.
 - **While Redis is down, `/health` may return an error instead of a structured unavailable state.** It does not report healthy.
 - **Two-user data scoping is implemented and unit-tested on the BFF.** Independent multi-user security acceptance is not complete.
-- **Installed, not hardware-qualified.** The release runs in production and passed its health checks at installation, but G1–G5 have not been passed on it, and neither the office LAN path nor the Windows shell has been validated. [VALIDATION.md](VALIDATION.md) has what was checked, and how this source relates to the installed release.
+- **Installed, not fully hardware-qualified.** The release runs in production, passed its health checks at installation, and has passed G1, but G2–G5 have not been run on it, and neither the office LAN path nor the Windows shell has been validated. [VALIDATION.md](VALIDATION.md) has what was checked, and how this source relates to the installed release.
 - **Chunked upload has run in a real browser through a dropped connection and a reload, with a 300 MiB file over a tunnel,** not on a production network, and nothing near the 5 GiB limit has been tried. Uploads at or below 256 MiB still restart if the connection drops.
 - **A bulk ingest is only as good as the review behind it.** The exclusion manifest and the application-data filter stop what they name, not what nobody has looked at, so a real `--full` over the whole source root refuses to run without `--reviewed`, set after reading its `--dry-run`.
 
