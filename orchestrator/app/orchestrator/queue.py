@@ -13,20 +13,37 @@ from __future__ import annotations
 import json
 import hashlib
 import threading
+import time
 import uuid
 from collections import deque
 from datetime import datetime, timezone
 from typing import Optional, Protocol
 
 from schemas.common import ModelTier
-from schemas.jobs import Job, JobStatus
+from schemas.jobs import FailureCategory, Job, JobFailure, JobStatus
 
 from app.plugins import make, register
 
+# Absolute, like app.plugins above: release gates load this file's committed bytes standalone.
+from app.orchestrator.targeted import (
+    PHASE_CLAIMED,
+    PHASE_EXECUTING,
+    PHASE_SUBMITTED,
+    is_targeted,
+    resolution_for,
+)
+
 
 class JobQueue(Protocol):
-    def enqueue(self, job: Job) -> None: ...
+    def enqueue(self, job: Job) -> bool: ...
     def dequeue(self) -> Optional[Job]: ...
+    def is_targeted_registered(self, job_id: str) -> bool: ...
+    def claim_targeted(self, job_id: str) -> tuple[str, Optional[Job]]: ...
+    def begin_targeted_execution(self, job_id: str) -> str: ...
+    def resolve_targeted(self, job_id: str, *, reason: str, expected_owner: Optional[str] = None,
+                         final_job: Optional[Job] = None, caller_token: Optional[str] = None) -> str: ...
+    def reconcile_targeted(self, inflight) -> dict: ...
+    def flag_cancel(self, job_id: str) -> Optional[Job]: ...
     def get(self, job_id: str) -> Optional[Job]: ...
     def update(self, job: Job) -> None: ...
     def pending(self) -> int: ...
@@ -77,22 +94,29 @@ class InMemoryJobQueue:
         self._heavy: deque[str] = deque()
         self._jobs: dict[str, Job] = {}
         self._results: dict[str, dict] = {}
+        # Targeted HTTP jobs and their lifecycle phase. Everything in one in-memory queue is
+        # owned by its own process, so ownership is implicit here.
+        self._targeted: dict[str, str] = {}
+        self.owner_id = uuid.uuid4().hex
         self._interactive_burst = max(1, int(interactive_burst))
         self._interactive_streak = 0
         self._lock = threading.RLock()
         self.processed = 0
 
-    def enqueue(self, job: Job) -> None:
+    def enqueue(self, job: Job) -> bool:
+        """Queue a new job. Returns False for an idempotent retry of a queued submission."""
         with self._lock:
             existing = self._jobs.get(job.job_id)
             if existing is not None:
                 if existing.status == JobStatus.queued:
                     if submission_fingerprint(existing) == submission_fingerprint(job):
-                        return  # idempotent retry of the same immutable submission
+                        return False  # idempotent retry of the same immutable submission
                     raise DuplicateJobError(f"job {job.job_id!r} conflicts with the queued submission")
                 raise DuplicateJobError(f"job {job.job_id!r} already exists with status {existing.status.value}")
             job.status = JobStatus.queued
             self._jobs[job.job_id] = job
+            if is_targeted(job):
+                self._targeted[job.job_id] = PHASE_SUBMITTED
             # A new scheduling epoch starts after the pending lanes drain. Without this reset,
             # the previous epoch's interactive streak could make the first fresh interactive
             # request yield to heavy work that was submitted alongside it.
@@ -100,6 +124,7 @@ class InMemoryJobQueue:
                 self._interactive_streak = 0
             lane = self._heavy if job.model_tier == ModelTier.heavy else self._interactive
             lane.append(job.job_id)
+            return True
 
     def dequeue(self) -> Optional[Job]:
         while self._interactive or self._heavy:
@@ -116,9 +141,99 @@ class InMemoryJobQueue:
                 continue
             if job.status != JobStatus.queued:
                 continue
+            if jid in self._targeted:
+                continue  # owned by its targeted HTTP worker, never by the shared scheduler
             return job
         self._interactive_streak = 0
         return None
+
+    # --- targeted HTTP dispatch (see app/orchestrator/targeted.py) ---------------------------
+    def is_targeted_registered(self, job_id: str) -> bool:
+        return job_id in self._targeted
+
+    def targeted_counts(self) -> dict:
+        counts = {PHASE_SUBMITTED: 0, PHASE_CLAIMED: 0, PHASE_EXECUTING: 0}
+        for phase in self._targeted.values():
+            counts[phase] = counts.get(phase, 0) + 1
+        return counts
+
+    def heartbeat(self) -> None:
+        return None
+
+    def claim_targeted(self, job_id: str) -> tuple[str, Optional[Job]]:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return "missing", None
+            if job.status in _TERMINAL_STATUSES:
+                return "terminal", job
+            if job.status != JobStatus.queued:
+                return "not_queued", job
+            if job.cancel_requested:
+                return "cancelled", job
+            if self._targeted.get(job_id) != PHASE_SUBMITTED:
+                return "not_owner", job
+            for lane in (self._interactive, self._heavy):
+                while job_id in lane:
+                    lane.remove(job_id)
+            job.status = JobStatus.running
+            job.log.append("claimed")
+            job.updated_at = datetime.now(timezone.utc)
+            self._targeted[job_id] = PHASE_CLAIMED
+            return "claimed", job
+
+    def begin_targeted_execution(self, job_id: str) -> str:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or job.status != JobStatus.running:
+                return "not_eligible"
+            if job.cancel_requested:
+                return "cancelled"
+            if self._targeted.get(job_id) != PHASE_CLAIMED:
+                return "not_eligible"
+            self._targeted[job_id] = PHASE_EXECUTING
+            return "started"
+
+    def resolve_targeted(self, job_id: str, *, reason: str, expected_owner: Optional[str] = None,
+                         final_job: Optional[Job] = None, caller_token: Optional[str] = None) -> str:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                self._targeted.pop(job_id, None)
+                return "missing"
+            phase = self._targeted.get(job_id)
+            new = resolution_for(job, phase, self._results.get(job_id), reason, final_job)
+            if new is not None:
+                # The in-memory queue hands out the stored object; mutate it in place.
+                for field in type(job).model_fields:
+                    setattr(job, field, getattr(new, field))
+            for lane in (self._interactive, self._heavy):
+                while job_id in lane:
+                    lane.remove(job_id)
+            self._targeted.pop(job_id, None)
+            return "resolved" if new is not None else "cleaned"
+
+    def reconcile_targeted(self, inflight) -> dict:
+        """``inflight`` must answer ``in`` live (see TargetedLifecycle); it is consulted per job."""
+        resolved = 0
+        with self._lock:
+            pending = list(self._targeted)
+        for job_id in pending:
+            if job_id in inflight:
+                continue
+            if self.resolve_targeted(job_id, reason="abandoned") in ("resolved", "cleaned"):
+                resolved += 1
+        return {"resolved": resolved}
+
+    def flag_cancel(self, job_id: str) -> Optional[Job]:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or job.status in _TERMINAL_STATUSES:
+                return job
+            if not job.cancel_requested:
+                job.cancel_requested = True
+                job.cancel_requested_at = datetime.now(timezone.utc)
+            return job
 
     def get(self, job_id: str) -> Optional[Job]:
         return self._jobs.get(job_id)
@@ -169,6 +284,12 @@ class RedisJobQueue:
     _RESULT_PREFIX = "alis:result:"
     _QUARANTINE_SET = "alis:queue:quarantined"
     _QUARANTINE_PREFIX = "alis:queue:quarantine:"
+    # Targeted HTTP dispatch ownership (app/orchestrator/targeted.py). The owner hash maps a
+    # job ID to the process that accepted it; the phase hash records how far that process got.
+    _TARGET_OWNER = "alis:queue:http:owner"
+    _TARGET_PHASE = "alis:queue:http:phase"
+    _PROCESS_PREFIX = "alis:queue:process:"
+    _PROCESS_TTL_S = 10
     _INTERACTIVE_STREAK = "alis:queue:interactive_streak"
     _DEFAULT_LEASE_TTL_S = 2
     # A claim fence deliberately outlives the short consumer lease.  It prevents
@@ -184,6 +305,8 @@ class RedisJobQueue:
         self._client = None
         self._lease_token = uuid.uuid4().hex
         self._lease_newly_acquired = False
+        # Identity of this process for targeted HTTP ownership; announced by heartbeat().
+        self.owner_id = uuid.uuid4().hex
         # A RedisJobQueue is shared by concurrent HTTP workers. Execution-fence
         # context must therefore be per worker, not a mutable queue singleton.
         self._execution_context = threading.local()
@@ -194,7 +317,8 @@ class RedisJobQueue:
             self._client = redis.from_url(self.url, decode_responses=True)
         return self._client
 
-    def enqueue(self, job: Job) -> None:
+    def enqueue(self, job: Job) -> bool:
+        """Queue a new job. Returns False for an idempotent retry of a queued submission."""
         r = self._r()
         lane = self._HEAVY if job.model_tier == ModelTier.heavy else self._INTERACTIVE
         job_key = f"{self._JOB_PREFIX}{job.job_id}"
@@ -204,6 +328,7 @@ class RedisJobQueue:
         # rewritten and therefore fail closed at claim time when provenance is absent.
         job.input.parameters.setdefault("alis_provenance", {"via": "internal",
                                                              "at": datetime.now(timezone.utc).isoformat()})
+        targeted = is_targeted(job)
         job.status = JobStatus.queued
         # Reserve the ID and append it to its lane in one Redis-side operation. A Python
         # GET-then-SET allowed concurrent BFF workers to both observe a missing ID.
@@ -228,11 +353,18 @@ class RedisJobQueue:
                   redis.call('SET', ARGV[4], '0')
                 end
                 redis.call('RPUSH', KEYS[7], ARGV[2])
+                if ARGV[5] == '1' then
+                  -- Ownership is created with the record, so no process can ever observe a
+                  -- targeted job that has no owner.
+                  redis.call('HSET', KEYS[8], ARGV[2], ARGV[6])
+                  redis.call('HSET', KEYS[9], ARGV[2], 'submitted')
+                end
                 return 1
                 """,
-                7, job_key, fingerprint_key, self._INTERACTIVE, self._HEAVY,
-                self._ACTIVE_INTERACTIVE, self._ACTIVE_HEAVY, lane,
+                9, job_key, fingerprint_key, self._INTERACTIVE, self._HEAVY,
+                self._ACTIVE_INTERACTIVE, self._ACTIVE_HEAVY, lane, self._TARGET_OWNER, self._TARGET_PHASE,
                 job.model_dump_json(), job.job_id, fingerprint, self._INTERACTIVE_STREAK,
+                "1" if targeted else "0", self.owner_id,
             )
         else:
             # Minimal queue doubles used by offline recovery tests predate the Redis script
@@ -248,10 +380,13 @@ class RedisJobQueue:
                     r.set(fingerprint_key, fingerprint)
             if reserve:
                 r.rpush(lane, job.job_id)
+                if targeted and hasattr(r, "hset"):
+                    r.hset(self._TARGET_OWNER, job.job_id, self.owner_id)
+                    r.hset(self._TARGET_PHASE, job.job_id, PHASE_SUBMITTED)
         if int(reserve) == 1:
             # The streak is scheduler state, not durable job state. Reset it when both pending
             # lanes are empty so a fresh batch cannot inherit history from an earlier drained batch.
-            return
+            return True
         prior = self.get(job.job_id)
         if prior is not None and prior.status == JobStatus.queued:
             prior_fingerprint = r.get(fingerprint_key)
@@ -261,7 +396,7 @@ class RedisJobQueue:
                 prior_fingerprint = submission_fingerprint(prior)
                 r.setnx(fingerprint_key, prior_fingerprint)
             if prior_fingerprint == fingerprint:
-                return
+                return False
             raise DuplicateJobError(f"job {job.job_id!r} conflicts with the queued submission")
         status = prior.status.value if prior is not None else "already queued or claimed"
         raise DuplicateJobError(f"job {job.job_id!r} already exists with status {status}")
@@ -328,6 +463,12 @@ class RedisJobQueue:
                 # owner. Recovery handles legitimately stale running claims.
                 self.ack(jid)
                 continue
+            if self._is_registered_targeted(r, jid):
+                # Owned by the HTTP worker of the process that accepted it. The shared
+                # scheduler never executes it; that owner or its reconciler resolves it.
+                if hasattr(r, "lrem"):
+                    r.lrem(active, 1, jid)
+                continue
             if lane == self._INTERACTIVE:
                 if hasattr(r, "incr"):
                     r.incr(self._INTERACTIVE_STREAK)
@@ -338,6 +479,366 @@ class RedisJobQueue:
             job.updated_at = datetime.now(timezone.utc)
             self.update(job)
             return job
+
+    # --- targeted HTTP dispatch (see app/orchestrator/targeted.py) ---------------------------
+    _CLAIM_TARGETED_LUA = """
+    local raw = redis.call('GET', KEYS[1])
+    if not raw then return 0 end
+    if raw ~= ARGV[2] then return -1 end
+    local ok, job = pcall(cjson.decode, raw)
+    if not ok then return 0 end
+    if job['status'] ~= 'queued' then return -4 end
+    if job['cancel_requested'] == true then return -2 end
+    if redis.call('HGET', KEYS[5], ARGV[1]) ~= ARGV[4] then return -5 end
+    if redis.call('HGET', KEYS[6], ARGV[1]) ~= 'submitted' then return -6 end
+    redis.call('SET', KEYS[1], ARGV[3])
+    redis.call('LREM', KEYS[2], 0, ARGV[1])
+    redis.call('LREM', KEYS[3], 0, ARGV[1])
+    if redis.call('LPOS', KEYS[4], ARGV[1]) == false then redis.call('RPUSH', KEYS[4], ARGV[1]) end
+    redis.call('HSET', KEYS[6], ARGV[1], 'claimed')
+    return 1
+    """
+
+    _BEGIN_TARGETED_LUA = """
+    local raw = redis.call('GET', KEYS[1])
+    if not raw then return 0 end
+    local ok, job = pcall(cjson.decode, raw)
+    if not ok then return 0 end
+    if job['status'] ~= 'running' then return -4 end
+    if job['cancel_requested'] == true then return -2 end
+    if redis.call('HGET', KEYS[4], ARGV[1]) ~= ARGV[4] then return -5 end
+    if redis.call('HGET', KEYS[5], ARGV[1]) ~= 'claimed' then return -6 end
+    if redis.call('EXISTS', KEYS[2]) == 1 or redis.call('EXISTS', KEYS[3]) == 1 then return -3 end
+    if redis.call('LPOS', KEYS[6], ARGV[1]) == false and redis.call('LPOS', KEYS[7], ARGV[1]) == false then
+      return -7
+    end
+    redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+    redis.call('SET', KEYS[3], ARGV[2], 'EX', ARGV[3])
+    redis.call('HSET', KEYS[5], ARGV[1], 'executing')
+    return 1
+    """
+
+    _COMPLETE_LUA = """
+    local raw = redis.call('GET', KEYS[1])
+    if not raw then return 0 end
+    if raw ~= ARGV[2] then return -1 end
+    local ok, job = pcall(cjson.decode, raw)
+    if not ok or job['status'] ~= 'running' then return 0 end
+    local execution = redis.call('GET', KEYS[3])
+    if execution ~= ARGV[6] then
+      -- Only a targeted job's owner may finish after its fence lapsed (for example after a
+      -- long Redis stall), and only while nobody else holds a fence and it is still executing.
+      if ARGV[7] == '' or execution then return 0 end
+      if redis.call('HGET', KEYS[4], ARGV[1]) ~= ARGV[7] then return 0 end
+      if redis.call('HGET', KEYS[5], ARGV[1]) ~= 'executing' then return 0 end
+    end
+    redis.call('SET', KEYS[2], ARGV[4], 'EX', ARGV[5])
+    redis.call('SET', KEYS[1], ARGV[3])
+    if ARGV[7] ~= '' then
+      redis.call('HDEL', KEYS[4], ARGV[1])
+      redis.call('HDEL', KEYS[5], ARGV[1])
+    end
+    return 1
+    """
+
+    _RESOLVE_TARGETED_LUA = """
+    local raw = redis.call('GET', KEYS[1])
+    if ARGV[2] ~= '' and raw ~= ARGV[2] then return -1 end
+    local owner = redis.call('HGET', KEYS[6], ARGV[1])
+    if owner and ARGV[4] ~= '' and owner ~= ARGV[4] then return -5 end
+    -- Cross-process resolution: the recorded owner must be dead at this instant. KEYS[10] is
+    -- that owner's heartbeat key, derived by the caller from the same owner value and checked
+    -- here against the persisted owner so a caller cannot substitute another process's key.
+    if owner and owner ~= ARGV[6] then
+      if KEYS[10] ~= ARGV[7] .. owner then return -8 end
+      if redis.call('EXISTS', KEYS[10]) == 1 then return -6 end
+    end
+    local execution = redis.call('GET', KEYS[8])
+    local claim = redis.call('GET', KEYS[9])
+    if (execution and execution ~= ARGV[5]) or (claim and claim ~= ARGV[5]) then return -3 end
+    if ARGV[3] ~= '' then redis.call('SET', KEYS[1], ARGV[3]) end
+    for i = 2, 5 do redis.call('LREM', KEYS[i], 0, ARGV[1]) end
+    redis.call('HDEL', KEYS[6], ARGV[1])
+    redis.call('HDEL', KEYS[7], ARGV[1])
+    if execution then redis.call('DEL', KEYS[8]) end
+    if claim then redis.call('DEL', KEYS[9]) end
+    return 1
+    """
+
+    _CAS_SET_LUA = """
+    if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+    redis.call('SET', KEYS[1], ARGV[2])
+    return 1
+    """
+
+    def _is_registered_targeted(self, r, job_id: str) -> bool:
+        hexists = getattr(r, "hexists", None)
+        return bool(hexists and hexists(self._TARGET_OWNER, job_id))
+
+    def is_targeted_registered(self, job_id: str) -> bool:
+        return self._is_registered_targeted(self._r(), job_id)
+
+    def targeted_owner(self, job_id: str) -> Optional[str]:
+        r = self._r()
+        return r.hget(self._TARGET_OWNER, job_id) if hasattr(r, "hget") else None
+
+    def targeted_counts(self) -> dict:
+        r = self._r()
+        counts = {PHASE_SUBMITTED: 0, PHASE_CLAIMED: 0, PHASE_EXECUTING: 0}
+        if not hasattr(r, "hgetall"):
+            return counts
+        for phase in r.hgetall(self._TARGET_PHASE).values():
+            counts[phase] = counts.get(phase, 0) + 1
+        counts["owned"] = int(r.hlen(self._TARGET_OWNER)) if hasattr(r, "hlen") else 0
+        return counts
+
+    def heartbeat(self) -> None:
+        """Announce that this process is alive and still owns its targeted jobs."""
+        self._r().set(f"{self._PROCESS_PREFIX}{self.owner_id}", "1", ex=self._PROCESS_TTL_S)
+
+    def owner_alive(self, owner_id: str) -> bool:
+        return owner_id == self.owner_id or bool(self._r().exists(f"{self._PROCESS_PREFIX}{owner_id}"))
+
+    def claim_targeted(self, job_id: str) -> tuple[str, Optional[Job]]:
+        """Claim a targeted job this process owns: queued -> running, pending -> active, atomically.
+
+        Returns ("claimed", job) or a non-claim reason: missing, corrupt, terminal, not_queued,
+        cancelled, not_owner, contended. Never touches any other queue entry.
+        """
+        r = self._r()
+        key = f"{self._JOB_PREFIX}{job_id}"
+        for _ in range(8):
+            raw = r.get(key)
+            if raw is None:
+                return "missing", None
+            job = self._decode_job(raw)
+            if job is None:
+                return "corrupt", None
+            if job.status in _TERMINAL_STATUSES:
+                return "terminal", job
+            if job.status != JobStatus.queued:
+                return "not_queued", job
+            if job.cancel_requested:
+                return "cancelled", job
+            claimed = job.model_copy(deep=True)
+            claimed.status = JobStatus.running
+            claimed.log.append("claimed")
+            claimed.updated_at = datetime.now(timezone.utc)
+            active = self._ACTIVE_HEAVY if job.model_tier == ModelTier.heavy else self._ACTIVE_INTERACTIVE
+            result = int(r.eval(self._CLAIM_TARGETED_LUA, 6, key, self._INTERACTIVE, self._HEAVY, active,
+                                self._TARGET_OWNER, self._TARGET_PHASE,
+                                job_id, raw, claimed.model_dump_json(), self.owner_id))
+            if result == 1:
+                return "claimed", claimed
+            if result == -1:
+                continue  # the record changed between read and claim; read it again
+            return {0: "missing", -2: "cancelled", -4: "not_queued", -5: "not_owner",
+                    -6: "not_queued"}.get(result, "not_queued"), job
+        return "contended", None
+
+    def begin_targeted_execution(self, job_id: str) -> str:
+        """Fence a claimed targeted job. Returns started, cancelled, fenced, or not_eligible.
+
+        The fence is set only if this process owns the job, it is still running and claimed,
+        it is on an active list, nobody else holds a fence, and no cancellation was requested.
+        """
+        r = self._r()
+        token = uuid.uuid4().hex
+        result = int(r.eval(self._BEGIN_TARGETED_LUA, 7, f"{self._JOB_PREFIX}{job_id}",
+                            self._execution_key(job_id), self._claim_key(job_id),
+                            self._TARGET_OWNER, self._TARGET_PHASE,
+                            self._ACTIVE_INTERACTIVE, self._ACTIVE_HEAVY,
+                            job_id, token, self._CLAIM_FENCE_TTL_S, self.owner_id))
+        if result == 1:
+            self._execution_context.job_id = job_id
+            self._execution_context.claim_token = token
+            self._execution_context.requires_consumer_lease = False
+            self._execution_context.targeted = True
+            return "started"
+        return {-2: "cancelled", -3: "fenced"}.get(result, "not_eligible")
+
+    def atomic_completion_available(self) -> bool:
+        return hasattr(self._r(), "eval")
+
+    def complete_execution(self, job: Job, durable: dict, retention_s: int, *, attempts: int = 8) -> None:
+        """Persist the result and the terminal state in one fenced operation.
+
+        A job can therefore never have a durable result while its record is still running,
+        and a later recovery can never contradict a persisted result. Raises
+        ClaimOwnershipLost when another actor owns or has already resolved the job.
+        """
+        import redis as redislib
+
+        if retention_s <= 0:
+            raise ValueError("result retention must be positive")
+        ctx = self._execution_context
+        token = getattr(ctx, "claim_token", None) if getattr(ctx, "job_id", None) == job.job_id else None
+        if not token:
+            raise ClaimOwnershipLost(f"no execution fence for {job.job_id}")
+        owner = self.owner_id if getattr(ctx, "targeted", False) else ""
+        r = self._r()
+        key = f"{self._JOB_PREFIX}{job.job_id}"
+        result_key = f"{self._RESULT_PREFIX}{job.job_id}"
+        payload = json.dumps(durable, ensure_ascii=False, separators=(",", ":"))
+        delay = 0.1
+        uncertain = False
+        last_error: Optional[Exception] = None
+        for _ in range(max(1, attempts)):
+            try:
+                raw = r.get(key)
+                current = self._decode_job(raw) if raw else None
+                if current is None:
+                    raise ClaimOwnershipLost(f"job record missing for {job.job_id}")
+                if current.status in _TERMINAL_STATUSES:
+                    if uncertain and current.output_ref == job.output_ref and r.exists(result_key):
+                        return  # an earlier attempt committed before its reply was lost
+                    raise ClaimOwnershipLost(f"{job.job_id} was resolved by another actor")
+                final = job.model_copy(deep=True)
+                if current.cancel_requested and not final.cancel_requested:
+                    final.cancel_requested = True
+                    final.cancel_requested_at = current.cancel_requested_at
+                final.updated_at = datetime.now(timezone.utc)
+                outcome = int(r.eval(self._COMPLETE_LUA, 6, key, result_key, self._execution_key(job.job_id),
+                                     self._TARGET_OWNER, self._TARGET_PHASE, self._claim_key(job.job_id),
+                                     job.job_id, raw, final.model_dump_json(), payload, int(retention_s),
+                                     token, owner))
+                if outcome == 1:
+                    job.cancel_requested = final.cancel_requested
+                    job.cancel_requested_at = final.cancel_requested_at
+                    job.updated_at = final.updated_at
+                    return
+                if outcome == -1:
+                    continue
+                raise ClaimOwnershipLost(f"claim ownership lost for {job.job_id}")
+            except (redislib.ConnectionError, redislib.TimeoutError) as exc:
+                uncertain = True
+                last_error = exc
+                time.sleep(delay)
+                delay = min(delay * 2, 2.0)
+        raise last_error or RuntimeError(f"could not complete {job.job_id}: concurrent updates did not settle")
+
+    def resolve_targeted(self, job_id: str, *, reason: str, expected_owner: Optional[str] = None,
+                         final_job: Optional[Job] = None, caller_token: Optional[str] = None) -> str:
+        """Record the truthful outcome of an unfinished targeted job and release its bookkeeping.
+
+        Returns resolved, cleaned (already terminal), missing, fenced (someone else still holds
+        an execution fence), owner_alive (another process owns it and its heartbeat exists at the
+        instant of the transition), not_owner, or contended. Never touches any other job.
+        """
+        r = self._r()
+        key = f"{self._JOB_PREFIX}{job_id}"
+        owner_arg = expected_owner or ""
+        token_arg = caller_token or ""
+        failures = {-3: "fenced", -5: "not_owner", -6: "owner_alive", -8: "not_owner"}
+
+        def run(raw_expected: str, new_raw: str) -> int:
+            # The heartbeat key is derived from the persisted owner (never from the caller),
+            # and the script verifies that derivation before trusting it.
+            owner = r.hget(self._TARGET_OWNER, job_id) or ""
+            keys = (key, self._INTERACTIVE, self._HEAVY, self._ACTIVE_INTERACTIVE, self._ACTIVE_HEAVY,
+                    self._TARGET_OWNER, self._TARGET_PHASE, self._execution_key(job_id), self._claim_key(job_id),
+                    f"{self._PROCESS_PREFIX}{owner}")
+            return int(r.eval(self._RESOLVE_TARGETED_LUA, 10, *keys, job_id, raw_expected, new_raw,
+                              owner_arg, token_arg, self.owner_id, self._PROCESS_PREFIX))
+
+        for _ in range(8):
+            raw = r.get(key)
+            if raw is None:
+                outcome = run("", "")
+                return "missing" if outcome == 1 else failures.get(outcome, "contended")
+            current = self._decode_job(raw)
+            if current is None:
+                self._quarantine(job_id, "corrupt_job_record")
+                outcome = run(raw, "")
+                return "cleaned" if outcome == 1 else failures.get(outcome, "contended")
+            phase = r.hget(self._TARGET_PHASE, job_id)
+            durable = self.load_result(job_id) if current.status not in _TERMINAL_STATUSES else None
+            new = resolution_for(current, phase, durable, reason, final_job)
+            outcome = run(raw, new.model_dump_json() if new is not None else "")
+            if outcome == 1:
+                if getattr(self._execution_context, "job_id", None) == job_id and caller_token:
+                    self._execution_context.job_id = None
+                    self._execution_context.targeted = False
+                return "resolved" if new is not None else "cleaned"
+            if outcome == -1:
+                continue
+            return failures.get(outcome, "contended")
+        return "contended"
+
+    def reconcile_targeted(self, inflight) -> dict:
+        """Resolve targeted jobs that no live worker owns. Safe to run while serving.
+
+        ``inflight`` is consulted per job *after* the registry is read, and must answer ``in``
+        live; jobs are reserved in-process before they are registered.
+
+        A job this process accepted is skipped while a worker in this process holds it. A job
+        accepted by another process is skipped while that process's heartbeat is alive; that
+        check is only an optimisation, because the resolution script re-checks the recorded
+        owner's heartbeat atomically with the state transition. Live execution fences are
+        always respected.
+        """
+        r = self._r()
+        out = {"resolved": 0, "waiting": 0, "skipped": 0}
+        if not hasattr(r, "hgetall"):
+            return out
+        alive: dict[str, bool] = {}
+        for job_id, owner in r.hgetall(self._TARGET_OWNER).items():
+            if owner == self.owner_id:
+                if job_id in inflight:
+                    out["skipped"] += 1
+                    continue
+                reason = "abandoned"
+            else:
+                if owner not in alive:
+                    alive[owner] = bool(r.exists(f"{self._PROCESS_PREFIX}{owner}"))
+                if alive[owner]:
+                    out["skipped"] += 1
+                    continue
+                reason = "restart"
+            outcome = self.resolve_targeted(job_id, reason=reason, expected_owner=owner)
+            out["resolved" if outcome in ("resolved", "cleaned", "missing") else "waiting"] += 1
+        return out
+
+    def _cas_set(self, key: str, expected_raw: str, new_raw: str) -> bool:
+        return int(self._r().eval(self._CAS_SET_LUA, 1, key, expected_raw, new_raw)) == 1
+
+    def flag_cancel(self, job_id: str) -> Optional[Job]:
+        """Persist a cancellation request on the current record without overwriting anything else."""
+        r = self._r()
+        key = f"{self._JOB_PREFIX}{job_id}"
+        for _ in range(8):
+            raw = r.get(key)
+            current = self._decode_job(raw) if raw else None
+            if current is None or current.status in _TERMINAL_STATUSES or current.cancel_requested:
+                return current
+            current.cancel_requested = True
+            current.cancel_requested_at = datetime.now(timezone.utc)
+            if not hasattr(r, "eval"):
+                r.set(key, current.model_dump_json())
+                return current
+            if self._cas_set(key, raw, current.model_dump_json()):
+                return current
+        return self.get(job_id)
+
+    def cancel_if_running(self, job_id: str, failure: JobFailure) -> bool:
+        """Mark a running job cancelled only if it is still running (never over a terminal state)."""
+        r = self._r()
+        key = f"{self._JOB_PREFIX}{job_id}"
+        for _ in range(8):
+            raw = r.get(key)
+            current = self._decode_job(raw) if raw else None
+            if current is None or current.status != JobStatus.running:
+                return False
+            current.cancel_requested = True
+            current.cancel_requested_at = current.cancel_requested_at or datetime.now(timezone.utc)
+            current.status = JobStatus.failed
+            current.failure = failure
+            current.provenance_summary = failure.message
+            current.log.append(f"error: {failure.code}")
+            current.updated_at = datetime.now(timezone.utc)
+            if self._cas_set(key, raw, current.model_dump_json()):
+                return True
+        return False
 
     def ack(self, job_id: str) -> None:
         """Acknowledge a claimed job on both active lanes (idempotent)."""
@@ -372,6 +873,7 @@ class RedisJobQueue:
             if getattr(self._execution_context, "job_id", None) == job_id:
                 self._execution_context.job_id = None
                 self._execution_context.requires_consumer_lease = True
+                self._execution_context.targeted = False
             return
         remover = getattr(r, "lrem", None)
         if remover:
@@ -453,7 +955,7 @@ class RedisJobQueue:
     def requeue_unstarted(self, job: Job) -> bool:
         """Return a claim to its lane when fencing failed before execution began."""
         r = self._r()
-        claim_key = self._execution_key(job.job_id)
+        claim_key = self._claim_key(job.job_id)
         execution_key = self._execution_key(job.job_id)
         owner = r.get(execution_key)
         token = getattr(self._execution_context, "claim_token", None)
@@ -507,6 +1009,10 @@ class RedisJobQueue:
             while ids:
                 jid = ids.pop(0)
                 if r.get(self._execution_key(jid)) or r.get(self._claim_key(jid)):
+                    continue
+                if not legacy_traversal and self._is_registered_targeted(r, jid):
+                    # A targeted HTTP job is resolved by its owner or by the targeted
+                    # reconciler; putting it on a shared lane would strand it there.
                     continue
                 remover = getattr(r, "lrem", None)
                 if remover and not legacy_traversal:
@@ -759,8 +1265,14 @@ class RedisJobQueue:
             saved = r.eval(
                 """
                 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
-                local current = redis.call('GET', KEYS[3]) or ''
-                if string.find(current, 'job_cancelled', 1, true) then return 0 end
+                local current = redis.call('GET', KEYS[3])
+                if current then
+                  local ok, job = pcall(cjson.decode, current)
+                  if ok and job['status'] == 'failed' and type(job['failure']) == 'table'
+                      and job['failure']['code'] == 'job_cancelled' then
+                    return 0
+                  end
+                end
                 redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
                 return 1
                 """,
@@ -793,6 +1305,7 @@ class RedisJobQueue:
             "active_interactive": r.llen(self._ACTIVE_INTERACTIVE),
             "active_heavy": r.llen(self._ACTIVE_HEAVY),
             "quarantined": r.scard(self._QUARANTINE_SET) if hasattr(r, "scard") else 0,
+            "targeted": int(r.hlen(self._TARGET_OWNER)) if hasattr(r, "hlen") else 0,
         }
 
     def status_counts(self, stale_after_s: float = 900.0) -> dict:

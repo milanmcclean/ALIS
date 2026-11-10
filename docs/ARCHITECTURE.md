@@ -65,13 +65,52 @@ Native shell or browser
   -> document_reader: extract_document_set() -> vector text first, blind pages to vision
 ```
 
-**How jobs run.** `POST /jobs` records the job in the queue and runs it at once on a four-thread pool, so interactive work
-doesn't wait. The two Redis lists it enqueues to record state; nothing consumes them. Uploads are different: they sit on
-their own lane (`alis:jobs:ingest`) with one consumer thread, so only one file at a time competes for the GPU, and a
-claimed job survives a restart. See [WORKFLOWS.md](WORKFLOWS.md).
+**How jobs run.** `POST /jobs` records the job and registers it to the orchestrator process that accepted it, in one
+atomic step, and that process runs it at once on a four-thread pool, so interactive work doesn't wait. The job sits on
+its Redis lane as before, but this path only ever moves its own job: it never runs, reorders or acknowledges other
+entries, including work an earlier release queued. Uploads are different: they sit on their own lane
+(`alis:jobs:ingest`) with one consumer thread, so only one file at a time competes for the GPU, and a claimed upload
+survives a restart. See [WORKFLOWS.md](WORKFLOWS.md).
 
 Every model call uses the OpenAI-compatible API, for both Ollama and vLLM. That's why swapping the serving layer is
 mostly a config change.
+
+## Job lifecycle
+
+With the optional queue runner off, the default, a job submitted over HTTP has one owner from start to finish. The code
+is `app/orchestrator/targeted.py`, `RedisJobQueue` in `app/orchestrator/queue.py`, and `_run_background` in
+`app/server/main.py`. `test_targeted_dispatch.py`, `test_targeted_dispatch_recovery.py`,
+`test_targeted_heartbeat_race.py` and `test_execution_lifecycle.py` cover it, the last with real processes, killed
+workers and Redis stalls.
+
+- **Ownership.** The job record and its owner are written in one atomic operation, to `alis:queue:http:owner` and
+  `alis:queue:http:phase`. Each process keeps a heartbeat, `alis:queue:process:<id>`, alive with a 10-second TTL.
+- **One job, one worker.** The owner's worker claims exactly that job. It fences the job only while it still owns it
+  and no cancellation was requested, then writes the result and the final state in one fenced operation.
+- **Reconciliation.** Every process runs a reconciler. It resolves its own job once that job's worker has given up,
+  for example after a Redis outage. It resolves another process's job only once that process's heartbeat and the job's
+  fence have both expired, and it checks both inside the same Redis transaction that resolves the job. A running
+  service resolves its own unfinished work without a restart, and never touches work a live worker holds. After a crash
+  that takes about 15 seconds, the life of a fence.
+- **Never re-run automatically.** An unfinished job is reported, not run again:
+
+  | Situation | Final state | Safe to retry |
+  |---|---|---|
+  | A result was saved | `completed` or `needs_review` | Not needed |
+  | Cancellation was requested | `job_cancelled` | No |
+  | The job never started | `interrupted_before_start` or `dispatch_unavailable` | Yes |
+  | The job may have started | `interrupted_by_restart` or `execution_interrupted` | Only for job types that change nothing outside ALIS; `rendering_refinement` does |
+  | The result couldn't be saved | `result_persistence_unavailable` | Yes |
+
+- **Outages.** A submission while the queue is unavailable gets HTTP 503 and isn't accepted. Startup claim recovery
+  keeps retrying in the background until Redis returns.
+- **Existing data.** No migration. Job records, results, the lanes and the fence keys are unchanged, and the new keys
+  are empty except while a job is in flight. `/health` adds a `targeted_dispatch` object, and `queue.lanes` adds
+  `targeted`.
+- **Limits.** Automatic execution is at most once, but a caller retrying an uncertain job can repeat an external
+  effect. In a long Redis stall an owner can still finish after its fence lapses. While it lives, nobody else can start
+  or resolve its job, and if another process resolved the job first, the late result is refused. With the queue runner
+  on, jobs follow the runner's own recovery, which is at least once (README, known limitations).
 
 ## Model tiers
 

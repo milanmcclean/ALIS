@@ -5,6 +5,7 @@ import threading
 import time
 
 from app.obs import get_logger
+from schemas.jobs import JobStatus
 
 from . import sessions
 
@@ -54,6 +55,7 @@ class UploadWorker:
             return
         job = self.jobs.get(job_id) or self.orch.queue.get(job_id)
         claim_started = False
+        finished = False
         lease_stop = threading.Event()
         lease_thread = None
         try:
@@ -84,6 +86,7 @@ class UploadWorker:
                                                     name="alis-upload-claim-lease", daemon=True)
                     lease_thread.start()
             self.orch.run_job(job)
+            finished = job.status not in (JobStatus.queued, JobStatus.running)
         finally:
             lease_stop.set()
             if lease_thread is not None:
@@ -92,4 +95,12 @@ class UploadWorker:
                 ack = getattr(self.orch.queue, "ack", None)
                 if ack is not None:
                     ack(job_id)
-            self.lane.done(job_id)
+            if claim_started and not finished:
+                # The run ended without a terminal state, which happens when the execution fence
+                # lapsed during a long Redis stall and the result was refused. Dropping the
+                # claim here would leave the upload "running" forever. Sheet writes are
+                # idempotent (deterministic point IDs), so run it again.
+                _log.warning("upload %s did not reach a terminal state; requeued", job_id)
+                self.lane.requeue(job_id)
+            else:
+                self.lane.done(job_id)

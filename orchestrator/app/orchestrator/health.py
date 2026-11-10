@@ -93,6 +93,16 @@ def _cached_service_report(cfg: dict, queue) -> dict:
         return _probe_cache["report"]
 
 
+def _targeted_status(orchestrator):
+    status = getattr(orchestrator, "targeted_status", None)
+    if status is None:
+        return None
+    try:
+        return status()
+    except Exception as exc:  # noqa: BLE001 — health must remain available during Redis loss
+        return {"error": type(exc).__name__}
+
+
 def health(orchestrator, *, probe_models: bool = False) -> dict:
     cfg = orchestrator.cfg
     q = orchestrator.queue
@@ -163,6 +173,9 @@ def health(orchestrator, *, probe_models: bool = False) -> dict:
                 if hasattr(q, "status_counts") else None,
         },
         "queue_runner": runner_state,
+        # Targeted HTTP dispatch: jobs this process is running, jobs registered by phase, and
+        # whether the reconciler that resolves unowned targeted jobs is alive and current.
+        "targeted_dispatch": _targeted_status(orchestrator),
         "uploads_pending": getattr(orchestrator, "ingest_depth", lambda: 0)(),
         "last_job": {"job_id": last[0], "status": last[1]} if last else None,
         "failures": orchestrator.failures,

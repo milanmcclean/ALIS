@@ -90,10 +90,15 @@ class Orchestrator:
         return tier
 
     # --- intake ---
-    def submit(self, job: Job) -> str:
+    def accept(self, job: Job) -> bool:
+        """Enqueue a submission. False means an identical queued submission already existed."""
         job.updated_at = _now()
         job.log.append("submitted")
-        self.queue.enqueue(job)  # sets status=queued
+        created = self.queue.enqueue(job)  # sets status=queued
+        return created is not False  # queues that predate the return value always create
+
+    def submit(self, job: Job) -> str:
+        self.accept(job)
         return job.job_id
 
     def _cancel_seen(self, job: Job) -> bool:
@@ -129,6 +134,12 @@ class Orchestrator:
             if not stopped:
                 latest = self.queue.get(job_id)
                 if latest is not None and latest.status != JobStatus.queued:
+                    if latest.status in (JobStatus.completed, JobStatus.needs_review, JobStatus.failed):
+                        return {"state": latest.status.value, "job_id": job_id,
+                                "failure": latest.failure.model_dump(mode="json") if latest.failure else None}
+                    # The job was claimed in the meantime. Record the request on the live
+                    # record so a worker that has not started yet observes it.
+                    self._flag_cancel(job_id, job)
                     return {"state": "requested", "job_id": job_id, "interruptible": False,
                             "message": "Cancellation raced with execution; completion may win."}
                 self.queue.update(job)
@@ -139,25 +150,48 @@ class Orchestrator:
         # acknowledged. The execution fence prevents that worker from saving
         # a result; a live, healthy consumer still retains the documented
         # requested/completion race.
-        if job.status == JobStatus.running and hasattr(self.queue, "lease_held"):
+        # Targeted HTTP jobs are owned by their submitting process, not by the shared consumer
+        # lease, so a lapsed lease says nothing about them. Their owner observes the request
+        # before execution starts, and recovery honours it.
+        targeted = bool(getattr(self.queue, "is_targeted_registered", lambda _id: False)(job_id))
+        if job.status == JobStatus.running and not targeted and hasattr(self.queue, "lease_held"):
             try:
                 if not self.queue.lease_held():
-                    job.status = JobStatus.failed
-                    job.failure = _failure(FailureCategory.job_cancelled, "job_cancelled",
-                                           "The job was cancelled after its execution lease was lost.", False)
-                    job.provenance_summary = job.failure.message
-                    job.log.append("error: job_cancelled")
-                    job.updated_at = _now()
-                    self.queue.update(job)
-                    return {"state": "requested", "job_id": job_id, "interruptible": False,
-                            "message": "Cancellation was recorded after execution ownership was lost."}
+                    failure = _failure(FailureCategory.job_cancelled, "job_cancelled",
+                                       "The job was cancelled after its execution lease was lost.", False)
+                    cancel_running = getattr(self.queue, "cancel_if_running", None)
+                    if cancel_running is not None:
+                        if cancel_running(job_id, failure):
+                            return {"state": "requested", "job_id": job_id, "interruptible": False,
+                                    "message": "Cancellation was recorded after execution ownership was lost."}
+                        latest = self.queue.get(job_id)
+                        if latest is not None and latest.status in (JobStatus.completed, JobStatus.needs_review,
+                                                                    JobStatus.failed):
+                            return {"state": latest.status.value, "job_id": job_id,
+                                    "failure": latest.failure.model_dump(mode="json") if latest.failure else None}
+                    else:
+                        job.status = JobStatus.failed
+                        job.failure = failure
+                        job.provenance_summary = job.failure.message
+                        job.log.append("error: job_cancelled")
+                        job.updated_at = _now()
+                        self.queue.update(job)
+                        return {"state": "requested", "job_id": job_id, "interruptible": False,
+                                "message": "Cancellation was recorded after execution ownership was lost."}
             except Exception:
                 # A queue outage must not turn cancellation into an unsafe
                 # claim mutation; retain the normal requested response.
                 pass
-        self.queue.update(job)
+        self._flag_cancel(job_id, job)
         return {"state": "requested", "job_id": job_id, "interruptible": False,
                 "message": "Cancellation was requested. The current operation cannot be interrupted safely; completion may win."}
+
+    def _flag_cancel(self, job_id: str, job: Job) -> None:
+        flag = getattr(self.queue, "flag_cancel", None)
+        if flag is not None:
+            flag(job_id)
+        else:
+            self.queue.update(job)
 
     # --- session grounding (uploads) ---
     def _retriever_for(self, job: Job):
@@ -181,13 +215,8 @@ class Orchestrator:
                                          f"{cov['sheets_total'] or '?'} uploaded sheets were readable when this was answered")
             result.requires_human_review = True
 
-    def _publish_progress(self, job: Job, stage: str, note: str | None = None) -> None:
-        """Persist a safe, structured lifecycle event for polling clients.
-
-        Agents may publish richer progress (uploads and plan review do so), but every
-        job gets truthful control-plane stages even when its agent has no domain-specific
-        progress hook. This is status, not fabricated percentage completion.
-        """
+    @staticmethod
+    def _progress_with(job: Job, stage: str, note: str | None = None) -> dict:
         progress = dict(job.progress or {})
         progress["stage"] = stage
         if note:
@@ -196,7 +225,16 @@ class Orchestrator:
         events.append({"stage": stage, **({"note": note} if note else {})})
         progress["events"] = events[-12:]
         progress["steps"] = [{"label": "job", "state": stage}]
-        job.progress = progress
+        return progress
+
+    def _publish_progress(self, job: Job, stage: str, note: str | None = None) -> None:
+        """Persist a safe, structured lifecycle event for polling clients.
+
+        Agents may publish richer progress (uploads and plan review do so), but every
+        job gets truthful control-plane stages even when its agent has no domain-specific
+        progress hook. This is status, not fabricated percentage completion.
+        """
+        job.progress = self._progress_with(job, stage, note)
         try:
             self.queue.update(job)
         except Exception:  # noqa: BLE001 — progress must not change job truth
@@ -223,6 +261,7 @@ class Orchestrator:
         job.log.append("running")
         self._publish_progress(job, "routing", "Selecting the task and model.")
         self.select_tier(job)
+        persisted = False
         try:
             agent = system_info.for_job(job, self.cfg) or self.resolve(job.application, self.cfg, retriever=self._retriever_for(job))
             if hasattr(agent, "bind_job_updates"):
@@ -265,32 +304,36 @@ class Orchestrator:
                 "detail": getattr(result, "detail", ""),
                 "log": _jsonable(getattr(result, "log", [])),
             }
-            assert_claim = getattr(self.queue, "assert_claim_owned", None)
-            if assert_claim is not None:
-                # A worker may finish an uninterruptible call after losing its
-                # Redis fences, but it must not publish a result or terminal
-                # state that a replacement worker could overwrite.
-                assert_claim(job.job_id)
-            # Redis is the production durability boundary. Persist before publishing a terminal
-            # status so a completed job can never be acknowledged without a recoverable result.
-            save_result = getattr(self.queue, "save_result", None)
-            if save_result is not None:
+            retention = int(self.cfg.get("result_retention_s", 14 * 86400))
+            if self._atomic_completion(job):
+                # The result and the terminal state are written in one fenced operation, so a
+                # persisted result can never sit beside a non-terminal record.
+                self._publish_progress(job, "persisting", "Saving the result and provenance.")
+                final = job.model_copy(deep=True)
+                final.output_ref = f"result://{job.job_id}"
+                final.provenance_summary = result.provenance_summary
+                final.requires_human_review = result.requires_human_review
+                final.status = JobStatus.needs_review if result.requires_human_review else JobStatus.completed
+                final.failure = None
+                final.log.extend(result.log)
+                final.log.append(f"status -> {final.status.value}")
+                final.progress = self._progress_with(final, "complete", "The job finished; review status is preserved.")
                 try:
-                    save_result(job.job_id, durable, int(self.cfg.get("result_retention_s", 14 * 86400)))
+                    self.queue.complete_execution(final, durable, retention)
+                except ClaimOwnershipLost:
+                    raise
                 except Exception as e:  # noqa: BLE001 — result persistence is a dependency boundary
                     raise _StructuredFailure(_failure(
                         FailureCategory.dependency_unavailable, "result_persistence_unavailable",
                         "The job finished, but its result could not be saved. Try again.", True)) from e
-            self._results[job.job_id] = result
-            self._publish_progress(job, "persisting", "Saving the result and provenance.")
-            job.output_ref = f"result://{job.job_id}"
-            job.provenance_summary = result.provenance_summary
-            job.requires_human_review = result.requires_human_review
-            job.status = JobStatus.needs_review if result.requires_human_review else JobStatus.completed
-            job.log.extend(result.log)
-            job.log.append(f"status -> {job.status.value}")
-            self._publish_progress(job, "complete", "The job finished; review status is preserved.")
-            _log.info("job %s -> %s (%s, review=%s)", job.job_id, job.status.value, agent.name, job.requires_human_review)
+                for field in type(job).model_fields:
+                    setattr(job, field, getattr(final, field))
+                self._results[job.job_id] = result
+                persisted = True
+                _log.info("job %s -> %s (%s, review=%s)", job.job_id, job.status.value, agent.name,
+                          job.requires_human_review)
+            else:
+                self._persist_completion(job, result, durable, agent, retention)
         except ClaimOwnershipLost:
             # Leave the durable record recoverable. External model/tool effects
             # cannot be interrupted here, so those remain explicitly at-least-once.
@@ -348,17 +391,54 @@ class Orchestrator:
             _log.error("job %s FAILED (%s): %r", job.job_id, job.application, e, exc_info=True)
             self.failures += 1
         finally:
-            job.updated_at = _now()
-            try:
-                self.queue.update(job)  # persist mutations (no-op for in-memory, JSON write for Redis)
-            except Exception:  # noqa: BLE001 — a persistence outage must not crash the worker loop
-                _log.error("job %s status could not be persisted", job.job_id, exc_info=True)
+            if not persisted:  # an atomic completion already wrote this exact terminal state
+                job.updated_at = _now()
+                try:
+                    self.queue.update(job)  # persist mutations (no-op for in-memory, JSON write for Redis)
+                except Exception:  # noqa: BLE001 — a persistence outage must not crash the worker loop
+                    _log.error("job %s status could not be persisted", job.job_id, exc_info=True)
         self.last_job = (job.job_id, job.status.value)
         try:
             self.queue.processed = getattr(self.queue, "processed", 0) + 1
         except Exception:  # noqa: BLE001 — health accounting cannot change job truth
             _log.error("job %s processed counter could not be persisted", job.job_id, exc_info=True)
         return job
+
+    def _persist_completion(self, job: Job, result, durable: dict, agent, retention: int) -> None:
+        """Completion for queues without a fenced atomic seam (in-memory and test doubles)."""
+        assert_claim = getattr(self.queue, "assert_claim_owned", None)
+        if assert_claim is not None:
+            # A worker may finish an uninterruptible call after losing its
+            # Redis fences, but it must not publish a result or terminal
+            # state that a replacement worker could overwrite.
+            assert_claim(job.job_id)
+        # Redis is the production durability boundary. Persist before publishing a terminal
+        # status so a completed job can never be acknowledged without a recoverable result.
+        save_result = getattr(self.queue, "save_result", None)
+        if save_result is not None:
+            try:
+                save_result(job.job_id, durable, retention)
+            except Exception as e:  # noqa: BLE001 — result persistence is a dependency boundary
+                raise _StructuredFailure(_failure(
+                    FailureCategory.dependency_unavailable, "result_persistence_unavailable",
+                    "The job finished, but its result could not be saved. Try again.", True)) from e
+        self._results[job.job_id] = result
+        self._publish_progress(job, "persisting", "Saving the result and provenance.")
+        job.output_ref = f"result://{job.job_id}"
+        job.provenance_summary = result.provenance_summary
+        job.requires_human_review = result.requires_human_review
+        job.status = JobStatus.needs_review if result.requires_human_review else JobStatus.completed
+        job.log.extend(result.log)
+        job.log.append(f"status -> {job.status.value}")
+        self._publish_progress(job, "complete", "The job finished; review status is preserved.")
+        _log.info("job %s -> %s (%s, review=%s)", job.job_id, job.status.value, agent.name, job.requires_human_review)
+
+    def _atomic_completion(self, job: Job) -> bool:
+        complete = getattr(self.queue, "complete_execution", None)
+        available = getattr(self.queue, "atomic_completion_available", None)
+        ctx = getattr(self.queue, "_execution_context", None)
+        return bool(complete is not None and available is not None and available()
+                    and getattr(ctx, "job_id", None) == job.job_id and getattr(ctx, "claim_token", None))
 
     def process_next(self) -> Optional[Job]:
         job = self.queue.dequeue()

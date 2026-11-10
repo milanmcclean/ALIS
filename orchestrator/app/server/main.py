@@ -42,6 +42,14 @@ from app.agents.tasks import capabilities_report, capability_for, on_hold
 from app.orchestrator.orchestrator import Orchestrator, _StructuredFailure, _failure
 from app.orchestrator.queue import DuplicateJobError, RedisJobQueue, make_ingest_lane
 from app.orchestrator.runner import QueueRunner
+from app.orchestrator.targeted import (
+    REASON_DISPATCH,
+    REASON_FINALIZE,
+    REASON_INTERRUPTED,
+    REASON_SHUTDOWN,
+    TARGETED_DISPATCH,
+    TargetedLifecycle,
+)
 from app.server.models import make_models_router
 from app.server.ops import make_ops_router
 from app.server.renders import make_render_router
@@ -51,7 +59,7 @@ from app.server.uploads import make_upload_router
 from app.uploads.worker import UploadWorker
 
 cfg = load_config()
-from app.obs import setup_logging
+from app.obs import get_logger, setup_logging
 setup_logging(cfg)
 # Build the config-selected retriever (qdrant on Spark, lexical stub locally) and
 # inject it, so grounded QA/research actually retrieves. Without this the Researcher falls back to an
@@ -62,6 +70,11 @@ _orch = Orchestrator(cfg, retriever=make_retriever(cfg))
 _jobs: dict[str, Job] = {}          # server-local job store (reference-stable for in-place mutation)
 _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="job-worker")
 _queue_runner: QueueRunner | None = None
+# Ownership of targeted HTTP jobs accepted by this process, plus the heartbeat that proves this
+# process is alive and the reconciler that resolves targeted jobs no live worker owns.
+_targeted = TargetedLifecycle(_orch.queue)
+_orch.targeted_status = _targeted.status
+_log = get_logger(__name__)
 
 # require_service_token is APP-WIDE on purpose: every route, including any added later, is guarded
 # by default. Per-route opt-in is exactly how an endpoint ships unguarded (add a route, forget the
@@ -80,6 +93,8 @@ async def _lifespan(_app: FastAPI):
     # Explicitly disabled by default: preserved queue state must be reviewed
     # before a consumer is allowed to claim anything during installation.
     enabled = _queue_runner_enabled()
+    # Liveness first, so another process never mistakes this one for dead once it owns jobs.
+    _targeted.start()
     if isinstance(_orch.queue, RedisJobQueue):
         _recover_queue_at_start()
     if enabled:
@@ -89,6 +104,8 @@ async def _lifespan(_app: FastAPI):
         _orch.queue_runner = _queue_runner
         _queue_runner.start()
     yield
+    # Stop resolving and stop starting new targeted work; executions already running finish.
+    _targeted.stop()
     if _queue_runner:
         _queue_runner.stop()
         _queue_runner = None
@@ -108,10 +125,33 @@ app = FastAPI(
 
 
 def _recover_queue_at_start() -> None:
-    """Acquire the consumer lease and recover claims only during service lifespan."""
-    if isinstance(_orch.queue, RedisJobQueue):
+    """Acquire the consumer lease and recover claims only during service lifespan.
+
+    If Redis is unavailable at startup, the service still starts and this recovery is
+    retried in the background until it succeeds; it is idempotent and lease-gated, and it
+    never touches targeted HTTP jobs (those are resolved by the targeted reconciler).
+    """
+    if not isinstance(_orch.queue, RedisJobQueue):
+        return
+    try:
         _orch.queue.acquire_lease()
         _orch.queue.recover_claims()
+        return
+    except Exception as exc:  # noqa: BLE001 — retried below, never fatal to startup
+        _log.warning("startup claim recovery deferred: %s", type(exc).__name__)
+
+    def retry() -> None:
+        delay = 1.0
+        while not _targeted.stopping.is_set():
+            time.sleep(delay)
+            try:
+                _orch.queue.acquire_lease()
+                _orch.queue.recover_claims()
+                _log.info("startup claim recovery completed after a retry")
+                return
+            except Exception:  # noqa: BLE001
+                delay = min(delay * 2, 10.0)
+    threading.Thread(target=retry, name="alis-claim-recovery-retry", daemon=True).start()
 
 
 def _now():
@@ -163,64 +203,126 @@ app.include_router(make_ops_router(cfg))
 app.include_router(make_models_router(cfg))
 
 
-def _run_background(_submitted: Job) -> None:
-    """Run the next queued job so lane priority is honored for HTTP submissions.
+def _resolve_targeted(job_id: str, reason: str, *, final_job: Job | None = None,
+                      caller_token: str | None = None, attempts: int = 8) -> str:
+    """Record a targeted job's truthful outcome, retrying briefly through Redis errors.
 
-    Upload jobs use their own single-consumer lane and never enter this path. Redis dequeue
-    reconstructs the durable Job, so replace the server-local reference before running it.
+    If Redis stays unavailable, the job stays registered and this process's reconciler
+    resolves it as soon as Redis returns; nothing waits for a restart.
     """
-    poll_s = max(0.05, float(cfg.get("queue_runner_poll_s", 0.5)))
-    # A compatibility HTTP worker may arrive while another worker's lease is
-    # active or while a crashed claim is waiting for lease expiry.  Retry only
-    # for a bounded window, long enough for the lease-gated recovery path, and
-    # never turn POST handling into an unbounded dispatcher.
-    retry_until = time.monotonic() + max(2.5, poll_s * 20.0)
-    job = None
-    while job is None:
-        job = _orch.queue.dequeue()
-        if job is not None or time.monotonic() >= retry_until:
-            break
+    resolve = getattr(_orch.queue, "resolve_targeted", None)
+    if resolve is None:
+        return "unsupported"
+    delay = 0.1
+    for _ in range(max(1, attempts)):
         try:
-            pending = _orch.queue.pending()
-            lanes = _orch.queue.lanes() if hasattr(_orch.queue, "lanes") else {}
-            active = int(lanes.get("active_interactive", 0)) + int(lanes.get("active_heavy", 0))
-        except Exception:
-            break
-        if pending <= 0 and active <= 0:
-            break
-        time.sleep(poll_s)
-    if job is None:
+            return resolve(job_id, reason=reason, expected_owner=_orch.queue.owner_id,
+                           final_job=final_job, caller_token=caller_token)
+        except Exception as exc:  # noqa: BLE001 — retried here, then by the reconciler
+            _log.warning("targeted job %s could not be resolved yet: %s", job_id, type(exc).__name__)
+            time.sleep(delay)
+            delay = min(delay * 2, 2.0)
+    return "deferred"
+
+
+def _run_background(_submitted: Job) -> None:
+    """Run exactly the submitted job through the targeted HTTP compatibility path.
+
+    The job is owned by this process from the moment it was registered. This worker claims,
+    fences, executes, and resolves only that ID; anything it cannot finish is left to this
+    process's reconciler, which resolves it truthfully. Upload jobs use their own lane.
+    """
+    job_id = _submitted.job_id
+    try:
+        _dispatch_targeted(job_id)
+    except Exception:  # noqa: BLE001 — the reconciler resolves whatever this left unfinished
+        _log.error("targeted dispatch of %s stopped unexpectedly", job_id, exc_info=True)
+    finally:
+        _targeted.release(job_id)
+
+
+def _dispatch_targeted(job_id: str) -> None:
+    queue = _orch.queue
+    poll_s = max(0.05, float(cfg.get("queue_runner_poll_s", 0.5)))
+    window_s = max(2.5, poll_s * 20.0)
+    if _targeted.stopping.is_set():
+        _resolve_targeted(job_id, REASON_SHUTDOWN)
         return
-    _jobs[job.job_id] = job
-    lease_stop = None
-    lease_thread = None
+
+    # 1. Claim: queued -> running for this ID only, with bounded retry through Redis errors.
+    deadline = time.monotonic() + window_s
+    outcome, job = "error", None
+    while time.monotonic() < deadline:
+        try:
+            outcome, job = queue.claim_targeted(job_id)
+        except Exception as exc:  # noqa: BLE001 — retry the same ID only
+            _log.warning("claim of %s failed: %s", job_id, type(exc).__name__)
+            outcome, job = "error", None
+        if outcome in ("error", "contended"):
+            time.sleep(poll_s)
+            continue
+        break
+    if outcome != "claimed":
+        if outcome in ("error", "contended", "terminal", "cancelled", "missing"):
+            # Terminal/cancelled/missing records only need bookkeeping or a cancellation
+            # outcome; an unreachable queue becomes a truthful "not run" failure.
+            _resolve_targeted(job_id, REASON_DISPATCH)
+        else:
+            _log.error("targeted job %s was not claimable (%s); leaving it to the reconciler", job_id, outcome)
+        return
+    _jobs[job_id] = job
+
+    # 2. Authorize at the execution boundary.
     try:
         authorize_claimed_job(job, cfg, via="POST /jobs")
-        begin = getattr(_orch.queue, "begin_execution", None)
-        if begin is not None and not begin(job.job_id):
-            requeue = getattr(_orch.queue, "requeue_unstarted", None)
-            if requeue is not None:
-                requeue(job)
-            return
-        requires_lease = getattr(getattr(_orch.queue, "_execution_context", None),
-                                 "requires_consumer_lease", True)
-        claim_token = getattr(getattr(_orch.queue, "_execution_context", None), "claim_token", None)
-        lease_stop = threading.Event()
-        lease_thread = threading.Thread(target=_refresh_claim_lease,
-                                        args=(lease_stop, job.job_id, requires_lease, claim_token),
-                                        name="alis-http-claim-lease", daemon=True)
-        lease_thread.start()
-        _orch.run_job(job)
     except _StructuredFailure as exc:
-        _persist_claim_failure(job, exc.failure)
+        rejected = job.model_copy(deep=True)
+        rejected.status = JobStatus.failed
+        rejected.failure = exc.failure
+        rejected.provenance_summary = exc.failure.message
+        rejected.log.append(f"error: {exc.failure.code}")
+        _resolve_targeted(job_id, REASON_FINALIZE, final_job=rejected)
+        return
+
+    # 3. Fence: only an owned, claimed, uncancelled job may start, and only once.
+    started = "error"
+    fence_deadline = time.monotonic() + window_s
+    while time.monotonic() < fence_deadline:
+        if _targeted.stopping.is_set():
+            break
+        try:
+            started = queue.begin_targeted_execution(job_id)
+        except Exception as exc:  # noqa: BLE001 — never execute without a fence
+            _log.warning("fence for %s failed: %s", job_id, type(exc).__name__)
+            started = "error"
+        if started in ("started", "cancelled", "not_eligible"):
+            break
+        time.sleep(poll_s)
+    if started != "started":
+        _resolve_targeted(job_id, REASON_SHUTDOWN if _targeted.stopping.is_set() else REASON_DISPATCH)
+        return
+    token = getattr(getattr(queue, "_execution_context", None), "claim_token", None)
+
+    # 4. Execute with the fence refreshed; completion persists the result and terminal state atomically.
+    lease_stop = threading.Event()
+    lease_thread = threading.Thread(target=_refresh_claim_lease, args=(lease_stop, job_id, False, token),
+                                    name="alis-http-claim-lease", daemon=True)
+    lease_thread.start()
+    try:
+        _orch.run_job(job)
     finally:
-        if lease_stop is not None:
-            lease_stop.set()
-        if lease_thread is not None:
-            lease_thread.join(timeout=1.0)
-        ack = getattr(_orch.queue, "ack", None)
-        if ack is not None:
-            ack(job.job_id)
+        lease_stop.set()
+        lease_thread.join(timeout=1.0)
+
+    # 5. Resolve: make sure the durable record is terminal and release the bookkeeping.
+    if job.status in (JobStatus.completed, JobStatus.needs_review, JobStatus.failed):
+        _resolve_targeted(job_id, REASON_FINALIZE, final_job=job, caller_token=token)
+    else:
+        _resolve_targeted(job_id, REASON_INTERRUPTED, caller_token=token)
+    try:
+        queue.ack(job_id)
+    except Exception:  # noqa: BLE001 — resolution above already released this job's entries
+        pass
 
 
 def _refresh_claim_lease(stop: threading.Event, job_id: str | None = None,
@@ -260,6 +362,14 @@ def _queue_runner_execute(job: Job) -> None:
         _persist_claim_failure(job, exc.failure)
 
 
+def _is_queue_outage(error: Exception) -> bool:
+    try:
+        import redis as redislib
+    except ImportError:  # pragma: no cover — in-memory deployments
+        return False
+    return isinstance(error, (redislib.ConnectionError, redislib.TimeoutError))
+
+
 def _queue_runner_enabled() -> bool:
     return bool(cfg.get("queue_runner_enabled", False) or
                 os.environ.get("ALIS_QUEUE_RUNNER_ENABLED") == "1")
@@ -280,20 +390,50 @@ def submit_job(job: Job) -> dict:
     if job.application in checklist_catalog.APPLICATIONS and checklist_id is not None \
             and checklist_catalog.get(cfg, checklist_id) is None:
         raise HTTPException(status_code=422, detail=f"there's no checklist called {checklist_id!r}. GET /checklists lists them")
-    job.input.parameters["alis_provenance"] = {"via": "POST /jobs", "at": _now().isoformat()}
+    # Exactly one dispatch owner: the opt-in runner (shared scheduling, as before), or the
+    # targeted HTTP path, which owns and runs only this job.
+    targeted = not _queue_runner_enabled()
+    provenance = {"via": "POST /jobs", "at": _now().isoformat()}
+    if targeted:
+        provenance["dispatch"] = TARGETED_DISPATCH
+    job.input.parameters["alis_provenance"] = provenance
     if not job.job_id:
         job.job_id = f"job-{uuid.uuid4().hex[:10]}"
+    # Own the job in this process before it is registered, so the reconciler can never see a
+    # registered job of this process that no worker holds.
+    reserved = _targeted.reserve(job.job_id) if targeted else False
     try:
-        _orch.submit(job)                    # enqueues (sets status=queued)
+        created = _orch.accept(job)          # enqueues (sets status=queued)
     except DuplicateJobError as error:
+        if reserved:
+            _targeted.release(job.job_id)
         # Reusing a terminal or corrupt ID is a client conflict, not an internal
         # server failure. Do not replace the local reference to the existing job.
         raise HTTPException(status_code=409, detail="that job ID is already in use") from error
+    except Exception as error:
+        if reserved:
+            _targeted.release(job.job_id)
+        if _is_queue_outage(error):
+            raise HTTPException(status_code=503,
+                                detail="The job queue is unavailable, so the job was not accepted. Try again.") from error
+        raise
+    if not created:
+        # An identical queued submission already exists. It is dispatched exactly once, by its
+        # own targeted worker (or resolved by the reconciler). A queued record that is not a
+        # registered targeted job is historical or internal work: never dispatch it from here.
+        if reserved:
+            _targeted.release(job.job_id)
+        if targeted and not _orch.queue.is_targeted_registered(job.job_id):
+            raise HTTPException(status_code=409, detail="that job ID is already in use")
+        return {"job_id": job.job_id}
     _jobs[job.job_id] = job
-    # Exactly one dispatch owner: the opt-in runner, or the HTTP-triggered
-    # compatibility path when the runner is disabled.
-    if not _queue_runner_enabled():
-        _executor.submit(_run_background, job)
+    if targeted:
+        try:
+            _executor.submit(_run_background, job)
+        except Exception as error:
+            _targeted.release(job.job_id)
+            _resolve_targeted(job.job_id, REASON_DISPATCH)
+            raise HTTPException(status_code=503, detail="The job could not be scheduled. Try again.") from error
     return {"job_id": job.job_id}
 
 

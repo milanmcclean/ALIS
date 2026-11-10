@@ -24,7 +24,8 @@ def make_job(job_id: str) -> Job:
                status=JobStatus.completed)
 
 
-old_submit = main._orch.submit
+# submit_job enqueues through Orchestrator.accept(), which reports whether the record was new.
+old_accept = main._orch.accept
 old_jobs = dict(main._jobs)
 try:
     main._jobs.clear()
@@ -34,7 +35,7 @@ try:
     def reject(_job):
         raise DuplicateJobError("already exists")
 
-    main._orch.submit = reject
+    main._orch.accept = reject
     try:
         main.submit_job(existing)
     except HTTPException as error:
@@ -44,7 +45,30 @@ try:
     else:
         raise AssertionError("duplicate job submission did not raise HTTP 409")
 finally:
-    main._orch.submit = old_submit
+    main._orch.accept = old_accept
+    main._jobs.clear()
+    main._jobs.update(old_jobs)
+
+# The same contract through the real queue: a terminal record already holds the ID.
+old_jobs = dict(main._jobs)
+try:
+    main._jobs.clear()
+    stored = make_job("terminal-real")
+    main._orch.queue._jobs[stored.job_id] = stored
+    main._jobs[stored.job_id] = stored
+    retry = make_job("terminal-real")
+    retry.status = JobStatus.queued
+    try:
+        main.submit_job(retry)
+    except HTTPException as error:
+        assert error.status_code == 409
+        assert main._jobs[stored.job_id] is stored
+        assert main._orch.queue.get(stored.job_id).status == JobStatus.completed
+        print("[PASS] a real terminal duplicate returns HTTP 409 and leaves the record unchanged")
+    else:
+        raise AssertionError("a real terminal duplicate did not raise HTTP 409")
+finally:
+    main._orch.queue._jobs.pop("terminal-real", None)
     main._jobs.clear()
     main._jobs.update(old_jobs)
 
