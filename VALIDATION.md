@@ -7,19 +7,39 @@ the repository.
 
 | Level | Compute node | Front-end host |
 |---|---|---|
-| Installed | Yes, release `73425a2` | Yes, the release package for `db23ad0` |
-| Health verified | Yes, at installation | Yes, at installation, and again when the compute release changed |
+| Installed | Yes, release `3923f1e` | Yes, the release package for `db23ad0` |
+| Health verified | Yes, at installation | Yes, at installation, and again each time the compute release changed |
 | Automated tests | `./build.sh --qualify` passes in CI | The same run |
-| Hardware and model qualified | **Partly.** G1 passed on 2026-11-10 on release `73425a2`; G2–G5 have not been run | The Windows shell is not qualified |
-| Production-ready | **Not claimed.** It runs under the limits in the [README](README.md#known-limitations) until G2–G5 close | The same |
+| Hardware and model qualified | **G1–G5 passed** on 2026-11-10, G1 on release `73425a2` and G2–G5 on release `3923f1e`, each once, on synthetic inputs. The proposed lower vLLM memory setting (G6) is not measured | The Windows shell is not qualified |
+| Production-ready | **Not claimed.** The gates show each model and path works once on the node; the limits in the [README](README.md#known-limitations) still apply | The same |
 | Public-facing ready | **No** | **No** |
 
 ## Production installation
 
 These checks come from each installation's acceptance; this repository did not re-run them.
 
-**Compute node, release `73425a2`, installed and accepted on 2026-11-10.** It replaced `3457c5b` and adds only the G1 gate
-runner and its test; no runtime file changed.
+**Compute node, release `3923f1e`, installed and accepted on 2026-11-10.** It replaced `b9d5746`, installed and accepted
+earlier the same day, which had replaced `73425a2`. `b9d5746` adds the G2–G5 gate runner and its test; `3923f1e` corrects
+that runner's G2 evaluator. Neither changes a runtime file. Both installations followed the procedure recorded below for
+`73425a2`, with the same results:
+- Installed with `redeploy-orchestrator.sh`, whose own verification passed. A backup of the previous tree was kept for
+  rollback. The staged package was checked against its manifest and against a fresh archive of the commit before it was
+  applied, and the dry run showed exactly the intended files.
+- Exactly one orchestrator process, running the new tree. `/health` answered 200 with the service token and 401 without,
+  and reported every configured service up; the dispatcher's reconciler was running with no jobs registered; the background
+  runner is disabled.
+- The Redis lanes, their order, every job record, the curated collection, every configuration overlay, the unit file and
+  the secrets file were unchanged. Snapshots before and after each step were compared, and nothing unexpected changed.
+- The front-end host was held off the orchestrator during each installation and reconnected afterwards: its BFF reached
+  the new orchestrator with its service token, and the UI and the BFF's database were unchanged.
+- Both gate-runner test suites pass in the installed tree.
+
+No job was submitted to the production orchestrator by these installations or by the gates that followed: G2–G4 run
+through isolated instances of the installed application against a disposable vector store, and G5 in a container of
+its own. The gate records are [below](#hardware-and-model-gates-g1g5).
+
+**Compute node, release `73425a2`, installed and accepted on 2026-11-10 and since replaced.** It replaced `3457c5b` and
+adds only the G1 gate runner and its test; no runtime file changed.
 - Installed with `redeploy-orchestrator.sh`, whose own verification passed. A backup of the previous release was kept
   for rollback.
 - Exactly one orchestrator process, running the new tree. `/health` answered 200 with the service token and 401
@@ -77,8 +97,8 @@ isn't in the installed package.
 
 ## Source correspondence
 
-The installed releases are commits of the engineering repository: `73425a2` on the compute node, and `db23ad0` for the
-front-end host's package. `73425a2` changes only orchestrator code, tests and the G1 runner relative to `db23ad0`, so both
+The installed releases are commits of the engineering repository: `3923f1e` on the compute node, and `db23ad0` for the
+front-end host's package. `3923f1e` changes only orchestrator code, tests and the gate runners relative to `db23ad0`, so both
 hosts run the application code below. This repository's history starts fresh, so no commit here is either commit, and a package
 built here isn't byte-identical to an installed one.
 
@@ -87,7 +107,7 @@ built here isn't byte-identical to an installed one.
 | Application code: orchestrator, parser, agents, retrieval, BFF, UI | Byte-identical, except four files whose code is identical and whose comments or docstrings differ: `frontend/app-ui/server/main.py`, `frontend/app-ui/src/lib/connectors.ts`, `frontend/app-ui/src/lib/jobs.ts`, `orchestrator/training/rag/hybrid.py` |
 | UI build output | Byte-identical to the front-end package's `dist` and `dist-admin` files |
 | Compute node redeploy script | Byte-identical |
-| G1 gate runner and its test | Byte-identical to the files installed with `73425a2` |
+| Gate runners (G1; G2–G5) and their tests | Byte-identical to the files installed with `3923f1e` |
 | Front-end deployment tooling | `apply-to-existing.sh` no longer names a file this tree doesn't ship. `pack.sh` records the frontend commit from `HEAD`, and its STARTUP and ROLLBACK text is corrected. `post_install_acceptance.py` waits for readiness |
 | Tests, CI, documentation | Fixtures use fictional names. Two tests no longer depend on the build host. In the job lifecycle test, two checks are timed from the job's submission rather than from process start, which made them fail on slower hosts, and one comment is reworded. CI installs a browser. The documentation is corrected. Internal process documents, release-packaging tooling, and tests tied to the engineering history aren't published |
 
@@ -96,15 +116,16 @@ application behaviour, and none of it is installed.
 
 ## Hardware and model gates (G1–G5)
 
-G1 has passed on the installed release; G2–G5 are open. A gate is open until an accepted record is added here.
+G1–G5 have passed on the installed releases, each once. A gate is open until an accepted record is added here; the
+proposed lower vLLM memory setting (G6 in the engineering plan) has no record and stays unmeasured.
 
 | Gate | Checks | Status |
 |---|---|---|
 | G1 | Qwen3 30B answers one question from the index through the installed orchestrator (general assist in knowledge Q&A mode), with citations | Passed on 2026-11-10 on release `73425a2`. Records below |
-| G2 | Qwen3-VL 32B reads one sheet image | Not yet run |
-| G3 | Nemotron-Parse OCR of a synthetic PDF | Not yet run |
-| G4 | Embedding a disposable evaluation corpus, never the curated collection | Not yet run |
-| G5 | Nemotron 120B NVFP4 starts on vLLM at the documented memory utilization, after backups | Not yet run |
+| G2 | Qwen3-VL 32B reads one synthetic sheet image through the installed application | Passed on 2026-11-10 on release `3923f1e`, after a first run on `b9d5746` failed on an evaluator defect. Records below |
+| G3 | Nemotron-Parse OCR of a synthetic PDF through the installed upload path | Passed on 2026-11-10 on release `3923f1e` (and on `b9d5746`). Records below |
+| G4 | Embedding a disposable evaluation corpus through the installed ingest path, never the curated collection | Passed on 2026-11-10 on release `3923f1e` (and on `b9d5746`). Records below |
+| G5 | Nemotron 120B NVFP4 starts on vLLM at the documented memory utilization and answers once, after backups | Passed on 2026-11-10 on release `3923f1e`. Record below |
 
 A gate's record states:
 - the environment: hardware, driver and serving versions;
@@ -154,6 +175,94 @@ A gate's record states:
   evidence record for every run.
 - Limitations: no memory peak was captured, because `nvidia-smi` reports nothing usable on the unified-memory node.
   The runner samples `/proc/meminfo` and the model server's residency instead.
+
+### G2, 2026-11-10: passed
+
+- Environment: the compute node's installed release `3923f1e` (this repository carries the identical runner); Linux 6.17
+  on ARM64; Ollama serving `qwen3-vl:32b-instruct-q8_0` with every layer on the GPU; only the embedding model resident
+  before the run.
+- Procedure: `hardware_gates.py g2` on the node, owner-gated. The runner starts an isolated instance of the installed
+  application (in-memory queue, scratch paths, a disposable Qdrant on loopback, a throwaway token; it refuses the
+  deployment's stores and port) and submits one `document_read` job on the vision tier for a rasterized single-sheet PDF
+  with no text layer, whose title block says sheet A101, revision 4. Pass: both values in the structured output, with
+  provenance method `vision`.
+- Observed: the job was accepted, ran and ended `needs_review` in 68 seconds; a vision-read page is flagged for review by
+  design. The title block came back with sheet number A101, revision 4, and the planted project name, address, date,
+  designer and sheet title, every one read by vision at confidence 0.75; one sheet parsed, one via vision. Memory:
+  113.3 GiB available before, a minimum of 12.9 GiB during the run over 34 samples, because the 32B model at its default
+  262144-token context takes about 104 GB while resident. The instance was stopped and nothing was left listening.
+- Production effect: none. No job record, lane, collection or configuration changed, and the orchestrator did not
+  restart.
+- Decision (2026-11-10): **passed**.
+- Limitations: one sheet, one run. Memory is sampled once per poll. The vision model's residency leaves about 13 GiB
+  for everything else on the node while it is loaded.
+
+### G2, 2026-11-10, first run: failed on an evaluator defect
+
+- Environment: the installed release `b9d5746`, otherwise as above.
+- Observed: the model read the same sheet correctly, sheet A101 and revision 4 by vision in 72 seconds, but the runner
+  failed the run. It looked for each value's extraction method at the top level of the value, where a serialized
+  provenanced value carries it under `provenance`. The unit test's fixture had the same wrong shape, so the test passed.
+- Decision (2026-11-10): failed on its own reading of a correct criterion. Corrected in `3923f1e`: the evaluator reads
+  `provenance.method`, the test fixture is built from the application's schema classes so it cannot drift from the
+  shape the application returns, and a flat value is a named failure. G2 was then re-run on the installed `3923f1e`,
+  above.
+
+### G3, 2026-11-10: passed
+
+- Environment: the installed release `3923f1e`; the node's Nemotron-Parse service; the vision model from G2 still
+  resident under its keep-alive, so about 13 GiB were available.
+- Procedure: `hardware_gates.py g3`: an isolated instance as for G2 with `vision_backend: nemotron_parse`; one upload of
+  a rasterized single-sheet PDF whose title block says sheet A201 and whose body says "ROOF AREA 6,100 SF". The OCR guard
+  requires nothing to answer on the heavy endpoint, and the runner refuses to start while something does. Pass: the
+  sheet row reads `ocr`, is indexed, carries the sheet number, and the planted text is in the session collection.
+- Observed: the upload ended `needs_review` in 13 seconds; an OCR-read upload is flagged by design. One row: page 1,
+  sheet A201, "ROOF PLAN", 309 characters, one chunk, indexed, method `ocr`. The session collection on the disposable
+  store held one point whose text carries the planted line. Memory minimum 12.6 GiB during the run, with the vision
+  model resident. On `b9d5746`, earlier the same day, the same procedure passed in 15 seconds.
+- Production effect: none.
+- Decision (2026-11-10): **passed**.
+- Limitations: one page, one run; the page is a clean synthetic render, not a scanned drawing.
+
+### G4, 2026-11-10: passed
+
+- Environment: the installed release `3923f1e`; Ollama serving `nomic-embed-text` (768 dimensions); nothing resident
+  before the run.
+- Procedure: `hardware_gates.py g4`: the installed tree's embedder on the documented sentence pairs; ingestion of three
+  fixture documents into a disposable collection on a loopback Qdrant through the application's ingest path; one
+  search; the curated collection's point count read before and after. The runner refuses any store that holds a curated
+  collection.
+- Observed: 768-dimensional vectors; cosine 0.875 for the on-topic pair and 0.537 for the off-topic pair, against the
+  retrieval floor of 0.55; three points upserted, and the search ranked the paraphrase first. The curated collection held
+  2169 points before and after; the disposable collection was deleted. 4.7 seconds. On `b9d5746`: 2.7 seconds, the same
+  cosines.
+- Production effect: none.
+- Decision (2026-11-10): **passed**.
+- Limitations: two sentence pairs; a disposable store, not the curated index.
+
+### G5, 2026-11-10: passed
+
+- Environment: the installed release `3923f1e`; the node's local copy of the `vllm/vllm-openai:v0.20.0` image and of the
+  Nemotron 3 Super 120B NVFP4 weights (17 shards, 74.8 GiB); Ollama empty before the run, so the 120B model shared the
+  node with no other model. Taken after fresh backups of the Redis data directory, the Qdrant storage and the front-end
+  host's database, all verified by hash, with the front-end host held off.
+- Procedure: `hardware_gates.py g5`, owner-gated. The runner refuses to start if port 8000 is in use, if any Ollama model
+  is resident, if less than 100 GiB is available, or if the image, the weights snapshot or the reasoning-parser plugin is
+  missing; it never pulls anything. It then runs the documented serving recipe unchanged, at the documented GPU memory
+  utilization of 0.75, with the host port bound to loopback only; waits for the model list; sends one chat completion at
+  temperature 0 asking for 17 × 23 as a number; and stops and removes the container whatever the outcome. Pass: the
+  served name is listed, the completion returns HTTP 200 with generated tokens, and the answer carries `391` in the
+  message content, not only in the separated reasoning.
+- Observed: the model list answered after 729 seconds of loading and named the served model with a 131072-token context.
+  The completion returned in 26.5 seconds: 33 prompt tokens, 47 completion tokens, finish reason `stop`; the content was
+  `391`, with the working ("17*23 = 391") separated into the reasoning field by the parser. Memory: 115.3 GiB available
+  before, a minimum of 20.2 GiB during the run over 365 samples, 115.5 GiB after teardown. The container was stopped and
+  removed, nothing was left listening on port 8000, and the node's containers were as before.
+- Production effect: none. The orchestrator did not restart; no record, lane or collection changed.
+- Decision (2026-11-10): **passed**.
+- Limitations: one question, one run, at the historical utilization only; the lower setting proposed in the engineering
+  plan was not measured. The model is not part of the installed application's routing. Loading takes about twelve
+  minutes from the node's disk.
 
 The Windows shell has its own procedure, which has not been run:
 [HARDWARE_ACCEPTANCE.md](frontend/app-ui/src-tauri/HARDWARE_ACCEPTANCE.md) and
