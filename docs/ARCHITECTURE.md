@@ -161,12 +161,17 @@ says which it is (`source_scope`), and so does its citation.
 | What must never be re-ingested | The deployment's list, by hash only, installed as `config/ingest_exclusions.txt` and never tracked |
 | Organization's source documents | Read-only mount; never written by the platform |
 | Service token | `~/.alis-secrets/secrets.env` on the compute node, plus the BFF's environment |
+| Sessions, dismissed suggestions, external provider entries | BFF SQLite. Provider keys are user secrets, encrypted per user |
+| Which commands may start an MCP connector server | The deployment's `ALIS_MCP_COMMANDS`, never a user |
 
 ## Network paths
 
 - **BFF to orchestrator:** office LAN primary, Tailscale as a documented fallback.
 - **Users to the front-end PC:** the office LAN, on :5174. Nothing is installed on their PCs for this.
 - **Administrator:** Tailscale, for remote SSH and admin access. Users don't use it.
+- **BFF to external AI providers:** only when the deployment turns them on, only to public addresses, and only for a
+  request the user consents to. Local inference stays the default.
+- **BFF to an MCP connector server:** a child process on the front-end PC over stdio, started from the deployment's list.
 - **Everything else on the compute node** binds loopback today. :8200 is the only port meant to face the network, and only
   from the front-end PC. The generated vLLM serve commands set no bind address, and the firewall covers only :8200, so check that when
   standing up the heavy tier.

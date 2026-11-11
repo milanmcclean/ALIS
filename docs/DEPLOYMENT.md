@@ -53,6 +53,11 @@ Everything per-deployment is a value you set, never a constant in the code.
 | `source_root` | `config/config.spark.yaml` | The read-only mount |
 | `INGEST_EXCLUSIONS_FILE` | `deploy.config` | Optional. The list of documents ingest must never re-add. Empty means none |
 | `upload:` | `config/config.spark.yaml` | Optional. Limits and retention. The defaults are in `app/uploads/policy.py` |
+| `ALIS_SESSION_IDLE_TTL_S`, `ALIS_SESSION_ABSOLUTE_TTL_S` | BFF environment | Optional. Session lifetime in seconds without use and in all. Defaults 30 and 90 days |
+| `ALIS_WEBSEARCH_ENABLED` | BFF environment | `1` only on a host with the search airlock installed. Otherwise the route answers 503 |
+| `ALIS_MCP_COMMANDS` | BFF environment | Optional. JSON map from connector type to a vetted launch command, e.g. `{"revit": ["/opt/mcp/revit-server"]}`. Empty means the connector probe reports no transport |
+| `ALIS_AI_PROVIDERS_ENABLED` | BFF environment | `1` to let users add external AI providers. Off by default |
+| `ALIS_AI_PROVIDER_PRIVATE_HOSTS` | BFF environment | Optional. Comma-separated provider hosts allowed even though they resolve to private addresses, for a deployment's own OpenAI-compatible server |
 
 Reserve both LAN addresses in DHCP, because the firewall and `target_url` depend on them.
 

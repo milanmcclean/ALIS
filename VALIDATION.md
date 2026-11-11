@@ -7,16 +7,52 @@ the repository.
 
 | Level | Compute node | Front-end host |
 |---|---|---|
-| Installed | Yes, release `3923f1e` | Yes, the release package for `db23ad0` |
-| Health verified | Yes, at installation | Yes, at installation, and again each time the compute release changed |
+| Installed | Yes, release `156b30b` | Yes: the `156b30b` package, then the session, connector and provider back end and the corrected UI from these sources ([below](#production-installation)) |
+| Health verified | Yes, at installation | Yes, at each installation, and again each time the compute release changed |
 | Automated tests | `./build.sh --qualify` passes in CI | The same run |
 | Hardware and model qualified | **G1–G5 passed** on 2026-11-10, G1 on release `73425a2` and G2–G5 on release `3923f1e`, each once, on synthetic inputs. The lower vLLM memory setting once proposed was measured on 2026-11-11 (G6) and is unsupported; 0.75 stays the only setting that serves | The Windows shell is not qualified |
 | Production-ready | **Not claimed.** The gates show each model and path works once on the node; the limits in the [README](README.md#known-limitations) still apply | The same |
 | Public-facing ready | **No** | **No** |
 
+## Evidence by feature
+
+What each recent feature has run against. Simulated means a stub, mock or disposable stand-in, not the production
+service.
+
+| Feature | Tested against | In production |
+|---|---|---|
+| Session expiry, sign-out everywhere | BFF suite on disposable databases. The `last_seen` migration was rehearsed on a copy of a production-shaped database: accounts, passwords, sessions and settings were kept, and the old query still resolved | Installed on the front-end host, 2026-11-11 |
+| Admin model load/unload; orchestrator `POST /models/unload` | Simulated: BFF suite against a stub node, orchestrator suite against a simulated model server | The console's controls are installed. The compute node has the load endpoint but not the unload one yet. No model has been loaded or unloaded through this path |
+| MCP transport and connector probe | Disposable stdio servers: environment isolation, oversized and unterminated output, process-group cleanup, cancellation | Installed with no transport configured, so the probe reports none |
+| External AI providers | Simulated: a local mock provider over real HTTP, with the opt-in and the destination guard. Never a real provider account | Installed without the opt-in and the destination guard ([correspondence](#source-correspondence)) |
+| Composer menu, kept dismissals, shared background, model and role labels, connectors page | UI unit tests and browser suites against the real BFF | Installed on the front-end host, 2026-11-11, under the deployment's own branding; accepted visually by the owner |
+| Web search answers 503 | BFF suite | Installed on the front-end host |
+
 ## Production installation
 
 These checks come from each installation's acceptance; this repository did not re-run them.
+
+**Front-end host, back end and UI, 2026-11-11.** The session, model, connector and provider back end was installed,
+then the corrected UI later the same day. Both came from these sources (before the three corrections listed under
+[source correspondence](#source-correspondence)), the UI with the deployment's own branding, and each kept a rollback copy.
+- Back end: the BFF answered its health check and reached the orchestrator; the `last_seen` column was added and seeded;
+  every account, conversation and earlier session present before the install was still present after it.
+- UI: only the UI service was restarted. The BFF's files and its database were byte-identical before and after, and the
+  served bundle matched the built one. The owner accepted the installed UI visually.
+- Not part of this evidence: a model load or unload on the compute node, a real MCP server, a real provider account.
+
+**Both hosts, release `156b30b`, installed and accepted on 2026-11-11.** It is `3923f1e` plus this repository's admission
+gate, outage alerts, runner acknowledgement and G6 record; the gate runners are unchanged.
+- Compute node: installed with `redeploy-orchestrator.sh`, whose verification passed, including the queue runner being off.
+  Health answered with every service up; new work was admitted and readiness reported ready; the queue store reported up
+  with no outages; `/ready` answered 401 without the token and 200 with it. Snapshots before and after showed only the
+  expected differences: the Redis lanes, all 267 job records and every Qdrant collection, the curated one included, were
+  identical.
+- Front-end host: the package was applied with the deployment's UI overlay kept, and the database was unchanged. The BFF
+  reached the new orchestrator. The acceptance runner passed 32 checks; 5 failed only on the stock UI's bundle names,
+  which the overlay replaces by design and which the branding-aware acceptance since handles; 18 that need a member's
+  sign-in were not run.
+- Data backups of both hosts were taken before the install, and a rollback copy of each tree was kept.
 
 **Compute node, release `3923f1e`, installed and accepted on 2026-11-10.** It replaced `b9d5746`, installed and accepted
 earlier the same day, which had replaced `73425a2`. `b9d5746` adds the G2–G5 gate runner and its test; `3923f1e` corrects
@@ -97,22 +133,23 @@ isn't in the installed package.
 
 ## Source correspondence
 
-The installed releases are commits of the engineering repository: `3923f1e` on the compute node, and `db23ad0` for the
-front-end host's package. `3923f1e` changes only orchestrator code, tests and the gate runners relative to `db23ad0`, so both
-hosts run the application code below. This repository's history starts fresh, so no commit here is either commit, and a package
-built here isn't byte-identical to an installed one.
+The compute node runs `156b30b`, a commit of the engineering repository. The front-end host runs that release's BFF
+package with the 2026-11-11 back end from these sources, and a UI built from these sources with the deployment's own
+branding. This repository's history starts fresh, so no commit here is an installed commit, and a package built here isn't
+byte-identical to an installed one.
 
 | Area | Compared with the installed releases |
 |---|---|
-| Application code: orchestrator, parser, agents, retrieval, BFF, UI | Byte-identical, except four files whose code is identical and whose comments or docstrings differ: `frontend/app-ui/server/main.py`, `frontend/app-ui/src/lib/connectors.ts`, `frontend/app-ui/src/lib/jobs.ts`, `orchestrator/training/rag/hybrid.py` |
-| UI build output | Byte-identical to the front-end package's `dist` and `dist-admin` files |
-| Compute node redeploy script | Byte-identical |
-| Gate runners (G1; G2–G5) and their tests | Byte-identical to the files installed with `3923f1e` |
+| Orchestrator application code | Byte-identical to `156b30b`, except `app/orchestrator/models.py` and `app/server/models.py`, which add `POST /models/unload`; that isn't installed |
+| BFF | Matches the installed back end, except three corrections made here: a model policy change records its audit entry and answers `ok` again; external providers need `ALIS_AI_PROVIDERS_ENABLED=1` and a public provider address; an MCP server's output is read in bounded pieces even without line breaks. In the installed back end, external providers are open to every signed-in user and their addresses aren't checked. Install these corrections before relying on either feature |
+| UI | The installed UI's sources, plus the "turned off" state for external providers and one reworded comment. The installed build also carries the deployment's branding, which isn't here |
+| Compute node redeploy script | Byte-identical to `156b30b` |
+| Gate runners (G1; G2–G5) and their tests | Byte-identical to the files installed with `3923f1e` and kept in `156b30b` |
 | Front-end deployment tooling | `apply-to-existing.sh` no longer names a file this tree doesn't ship. `pack.sh` records the frontend commit from `HEAD`, and its STARTUP and ROLLBACK text is corrected. `post_install_acceptance.py` waits for readiness |
 | Tests, CI, documentation | Fixtures use fictional names. Two tests no longer depend on the build host. In the job lifecycle test, two checks are timed from the job's submission rather than from process start, which made them fail on slower hosts, and one comment is reworded. CI installs a browser. The documentation is corrected. Internal process documents, release-packaging tooling, and tests tied to the engineering history aren't published |
 
-Everything changed here beyond the installed releases is in tooling, tests, CI and documentation. None of it changes
-application behaviour, and none of it is installed.
+Beyond the rows above, everything changed here relative to the installed releases is in tooling, tests, CI and
+documentation.
 
 ## Restore drill
 
@@ -155,6 +192,7 @@ application behaviour, and none of it is installed.
   run without systemd hardening; SSH still accepts passwords on both hosts; operating-system updates are pending on both
   hosts; the web search route fails with a server error on the front-end.
 - Conclusion (2026-11-11): the HTTPS terminator is the item that gates wider staff access. The rest are open hardening items.
+- Since the review: session expiry and the web search route's 503 are installed on the front-end host.
 
 ## Hardware and model gates (G1–G6)
 

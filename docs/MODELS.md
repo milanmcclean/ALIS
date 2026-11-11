@@ -53,6 +53,17 @@ Running vLLM, a full corpus ingest, and a measurement sweep together ended in `N
 - **Batch ingest doesn't check.** `ingest_corpus.py` and `ingest_blind.py` have no guard. Stopping vLLM before running them is on the operator, as [INSTALLATION.md](../INSTALLATION.md) says.
 - **The guard's blind spot:** a probe that times out reads as "not resident", the same as nothing listening. A vLLM process too busy to answer within 2 seconds wouldn't hold OCR.
 
+## Loading and unloading
+
+The admin console loads a model onto the compute node or unloads it (`POST /api/admin/models/load` and `/unload`). The
+BFF admits a load only for a model in the allowed set that fits in the memory free now. It refuses a second operation on
+a model while one is running, records each in the audit log, and calls a model loaded or unloaded only once the node's
+own `/models` inventory says so; otherwise it reports the request as pending. The orchestrator's `POST /models/load`
+warms a model, and `POST /models/unload` sets Ollama's `keep_alive` to 0, leaving the weights installed. Unload reads
+residency back from `/api/ps` and reports it as unknown if it can't. A node without the unload endpoint answers 404, and
+the console reports that the node doesn't support it. Both paths have run only against a stub node and a simulated model
+server.
+
 ## Swapping a model
 
 Change `model_tiers` for an LLM. An embedder with a different dimension also means re-creating the collection, and the orchestrator refuses to start on a proven mismatch. [ADD-A-BACKEND.md](ADD-A-BACKEND.md) covers each case.

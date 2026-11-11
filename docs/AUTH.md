@@ -29,6 +29,14 @@ the box stays sealed.
 - "Username or email" takes either, matched exactly but without regard to case. A wrong password and an unknown
   name fail the same way, with the same timing.
 
+## Sessions
+- A session ends after `ALIS_SESSION_IDLE_TTL_S` without use (default 30 days) or `ALIS_SESSION_ABSOLUTE_TTL_S` after
+  sign-in (default 90 days), whichever comes first. Use slides the idle clock, at most once a minute.
+- `POST /api/auth/logout-all` ends every session of the signed-in account, the current one included. Regardless of these
+  limits, signing out ends that session, a password change ends the account's other sessions, and disabling the account
+  or an admin's sign-out-everywhere ends all of them.
+- The `last_seen` column is added on first start and seeded from `created_at`; older code ignores it.
+
 ## Lockouts
 - Failures are kept in the database, so a restart doesn't clear them. Five failures for one name from one
   address in 15 minutes lock that pair, twenty lock the account from anywhere, and thirty lock the address.

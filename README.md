@@ -13,7 +13,7 @@
 - **Per-user isolation:** each person's conversations, settings, connected accounts, model choice, and encrypted secrets are theirs alone.
 - **A fail-closed trust boundary:** bearer token plus host-scoped firewall, a loopback-only backend, read-only source mounts, and scoped sudo.
 
-Nothing leaves the machines it runs on. Example modules such as checklist checking sit on top of these capabilities and can be replaced.
+Nothing leaves the machines it runs on unless a deployment turns on external AI providers and a user chooses one for a request. Example modules such as checklist checking sit on top of these capabilities and can be replaced.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/alis_system_dark.gif">
@@ -165,12 +165,13 @@ Every extracted or retrieved value is a `ProvenancedValue`: the value plus metho
 | Network to orchestrator | nftables admits :8200 only from one host, on a dedicated unit the service `Requires`, so it can't start without the firewall |
 | Caller to orchestrator | An app-wide FastAPI dependency checks a 256-bit bearer token on every route, including `/health`, with constant-time comparison. No token configured means the server refuses to start. Failures log a fingerprint, never the token |
 | Schema routes | `/docs`, `/redoc`, and `/openapi.json` are off unless `ALIS_DEBUG=1` |
-| User to BFF | Roster-gated sign-up, bcrypt, server-side role checks, and per-user ownership of jobs and uploads |
+| User to BFF | Roster-gated sign-up, bcrypt, server-side role checks, per-user ownership of jobs and uploads, and sessions that expire after 30 idle days or 90 days in all |
 | BFF exposure | Bound to loopback. Reached only through the UI's proxy |
 | Source files | Read-only OS mount plus `resolve_source_path` realpath confinement, with no bypass flag |
 | Uploaded files | Confined spool paths, type checks, and parsing in separate processes |
 | Privilege | Scoped sudoers rules for named units. The admin console has no path from a request to a shell |
-| Egress | None by default |
+| Egress | None by default. External AI providers are off unless the deployment turns them on, and then reach only public addresses |
+| Connector servers | Started only from commands the deployment lists, without a shell, in their own process group, with a minimal environment and bounded output |
 
 [SECURITY.md](SECURITY.md) has the full model and the known gaps.
 
@@ -182,12 +183,13 @@ Every extracted or retrieved value is a `ProvenancedValue`: the value plus metho
 | Ingestion, OCR, embedding, grounded query | Prior throwaway-copy run on the target hardware, with the curated index proven unchanged by digest. Not a current OCR-job or embedding-job pass |
 | Browser to BFF to orchestrator | Prior tunnel run through the front-end host's UI and BFF: sign-in, capabilities, plan review, model switching, and the admin console. Automated BFF two-user owner-scoping exists; that is not complete multi-user security acceptance |
 | Security negatives | Automated, with a real server and real HTTP where it matters |
-| **Compute node deployment** | **Installed:** release `3923f1e`, one orchestrator, background runner disabled. At each installation, health checks passed, the job dispatcher was serving, and the Redis queues, job records and curated collection were unchanged; G1 passed on the preceding release and G2–G5 on this one. See [VALIDATION.md](VALIDATION.md) |
-| **Front-end host deployment** | **Installed** on the target WSL2/Ubuntu 26.04 host, on the existing account database, which was migrated in place. At installation, the UI and the UI API answered health checks, the SQLite integrity check passed, and existing accounts and data were kept. The UI API reaches the installed compute node with its service token. **Not yet validated** over the office LAN or end to end |
+| **Compute node deployment** | **Installed:** release `156b30b`, one orchestrator, background runner disabled. At each installation, health checks passed, the job dispatcher was serving, and the Redis queues, job records and curated collection were unchanged; G1–G5 passed on the releases before it, whose runtime it keeps. See [VALIDATION.md](VALIDATION.md) |
+| **Front-end host deployment** | **Installed** on the target WSL2/Ubuntu 26.04 host, on the existing account database, which was migrated in place. At installation, the UI and the UI API answered health checks, the SQLite integrity check passed, and existing accounts and data were kept. The UI API reaches the installed compute node with its service token. Session expiry, the connector and provider back end and the corrected UI were installed on 2026-11-11. **Not yet validated** over the office LAN or end to end |
 | **Native shell** | Installer builds; **not yet verified** on a client workstation |
 | **Windows scripts** | The LAN script's mirrored networking and boot task have run on the target; the result is **not yet validated from a second PC**. The install launcher, portproxy path, and client scripts have **never yet run** |
 | Web-search airlock | Pipeline tested. **Not offered in the app:** its route returns canned placeholder text, so the UI doesn't show it |
 | Output quality | **Not yet judged by a domain reviewer** on the current model tier |
+| Model load and unload, connectors, external providers | **Simulated only.** Admin load/unload ran against a stub node and a simulated model server; the compute node doesn't have the unload endpoint yet. The MCP transport ran against disposable servers, and no deployment has one configured. Providers ran against a local mock, never a real provider account. See [VALIDATION.md](VALIDATION.md#evidence-by-feature) |
 | Job queue, cancel, crash recovery | HTTP jobs have one owner each, are reconciled, and are never re-run automatically ([job lifecycle](docs/ARCHITECTURE.md#job-lifecycle)). Tested with real processes, killed workers, Redis stalls and concurrent submissions. The queue runner's claim-generation fencing is tested separately: the previous live-claim stall duplicate (LEASE-1), upload-strand, and claim-strand cases pass. The runner remains off, as installed. All of this ran on disposable Redis; production jobs are not part of the installation evidence |
 | Hardware/model gates G1–G5 | **All five passed** on 2026-11-10, each once, on synthetic inputs ([VALIDATION.md](VALIDATION.md)): G1 a Qwen3 30B answer grounded in the index, with citations; G2 a Qwen3-VL read of a synthetic title block; G3 Nemotron-Parse OCR of a synthetic PDF through the upload path; G4 embedding a disposable corpus and searching it; G5 Nemotron 120B started on vLLM at the documented memory setting and answered once. Chat models are not implied resident; vLLM is not part of the installed application's routing, and the lower memory setting once proposed for it was measured on 2026-11-11 and refused by vLLM, so 0.75 stays the only supported setting (G6) |
 
@@ -246,10 +248,11 @@ Settings come from `config/config.<env>.yaml`, selected by `ALIS_CONFIG`. Tracke
 - **D-1 — long stall during upload ingest.** An upload whose run ends without a final state, as after an interruption of 15 seconds or more, is now requeued and read again; sheet writes are idempotent. This is tested by simulation and hasn't yet been re-run against a real stall.
 - **D-3 — upload requeue loop.** While another generation holds an ingest job's key, the upload worker can requeue in a tight loop and emit a burst of errors for up to 15 seconds, then continue.
 - **While Redis is down, `/health` may return an error instead of a structured unavailable state.** It does not report healthy.
+- **Model load and unload, MCP connectors and external providers are simulator-tested only.** None has run against the compute node's models, a real MCP server or a real provider account. External providers are reached only through the API: the conversation UI doesn't offer one yet. An MCP server that detaches into its own session escapes the process-group cleanup; containing that needs OS-level isolation.
 - **Two-user data scoping is implemented and unit-tested on the BFF.** Independent multi-user security acceptance is not complete.
 - **Installed, hardware gates passed once.** The release runs in production, passed its health checks at installation, and gates G1–G5 have passed once each, on synthetic inputs; neither the office LAN path nor the Windows shell has been validated.
 - **Recovery rehearsed once, from unencrypted copies.** A local restore drill on 2026-11-11 brought the Redis, Qdrant and front-end data and the release source back in a disposable environment and started both services against them ([VALIDATION.md](VALIDATION.md#restore-drill)); the encrypted backup set has not been exercised.
-- **Security reviewed once, read-only.** The installed deployment was reviewed live on 2026-11-11 ([VALIDATION.md](VALIDATION.md#security-review)): the firewall, loopback binds and file modes hold; TLS at the front-end, session expiry and privilege reduction are still open. [VALIDATION.md](VALIDATION.md) has what was checked, and how this source relates to the installed release.
+- **Security reviewed once, read-only.** The installed deployment was reviewed live on 2026-11-11 ([VALIDATION.md](VALIDATION.md#security-review)): the firewall, loopback binds and file modes hold; TLS at the front-end and privilege reduction are still open; session expiry has since been installed. [VALIDATION.md](VALIDATION.md) has what was checked, and how this source relates to the installed release.
 - **Chunked upload has run in a real browser through a dropped connection and a reload, with a 300 MiB file over a tunnel,** not on a production network, and nothing near the 5 GiB limit has been tried. Uploads at or below 256 MiB still restart if the connection drops.
 - **A bulk ingest is only as good as the review behind it.** The exclusion manifest and the application-data filter stop what they name, not what nobody has looked at, so a real `--full` over the whole source root refuses to run without `--reviewed`, set after reading its `--dry-run`.
 

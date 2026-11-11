@@ -1,6 +1,6 @@
 # Admin console
 
-The privileged control surface. **Accounts:** create, edit, disable, delete, reset a password or email, sign a user out everywhere, clear a lockout, and see a user's activity. **Operations:** service health, the models users may choose and the default, the event log with detail, filters, paging, export, and clearing that archives first. **Debugging:** service state, logs, and restarts of named services. Users' connectors can be seen and disabled through the admin API.
+The privileged control surface. **Accounts:** create, edit, disable, delete, reset a password or email, sign a user out everywhere, clear a lockout, and see a user's activity. **Operations:** service health, the models users may choose and the default, loading and unloading a model on the compute node, the event log with detail, filters, paging, export, and clearing that archives first. **Debugging:** service state, logs, and restarts of named services. Users' connectors can be seen and disabled through the admin API.
 
 ## The one admin
 
