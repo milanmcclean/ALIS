@@ -72,6 +72,21 @@ Release qualification uses `./build.sh` (add `--qualify` when disposable Redis/Q
 | Front-end PC | The offline installer from a checkout of this repository, then restart its two units | One restart |
 | Client workstations | Nothing: the app loads the UI from the front-end PC | None |
 
+### Maintenance mode and startup readiness
+
+New work is admitted only when the compute node can take it. Work already accepted keeps running and stays readable.
+
+- **Maintenance.** On the compute node, `ALIS_CONFIG=spark .venv/bin/python scripts/maintenance.py on --reason "redeploy"`
+  writes the flag file (`maintenance_flag_path`, default `data/maintenance.json`); `off` removes it; `status` prints it.
+  While the file exists, `POST /jobs` and the upload routes answer 503 with the reason and a Retry-After, the UI's status
+  line shows the reason, and `GET /ready` is 503. Put the node in maintenance before a redeploy or a model change, and take
+  it out once `/ready` answers 200. The flag is a file, so it survives a restart and needs no token to set.
+- **Startup.** Right after the service starts, new work is refused with a short Retry-After until the queue, the vector
+  store, the model server and the embedding server answer (`startup_required_services`), for at most
+  `startup_ready_timeout_s` (default 120 s). Then the gate opens whatever is still down, and `/health` reports it as
+  before. `GET /ready` is 200 once new work is admitted, so a deployment check waits on it rather than on `systemctl
+  is-active`, which reports active before the service listens.
+
 ### Redeploying the orchestrator
 
 From a checkout, on the machine with the repository:

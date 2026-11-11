@@ -36,8 +36,13 @@ class ResumableBody(BaseModel):
     sha256: Optional[str] = None
 
 
-def make_upload_router(cfg: dict, orch, lane, jobs: dict) -> APIRouter:
+def make_upload_router(cfg: dict, orch, lane, jobs: dict, admit=None) -> APIRouter:
+    """`admit` is the submission gate (maintenance, startup readiness). It guards the three routes
+    that queue work: a whole-file upload, opening a chunked upload, and completing one. Chunks,
+    status reads and discards are never gated, so an upload in flight can finish sending."""
     router = APIRouter()
+    submit_deps = [Depends(limit_job_submit)] + ([Depends(admit)] if admit else [])
+    complete_deps = [Depends(limit_read)] + ([Depends(admit)] if admit else [])
 
     def _refused(e: UploadRejected) -> HTTPException:
         # Closing the connection stops a client still sending the rest of a refused file.
@@ -75,7 +80,7 @@ def make_upload_router(cfg: dict, orch, lane, jobs: dict) -> APIRouter:
     def _body(request: Request):
         return idle_limited(request.stream(), float(settings(cfg)["stream_idle_timeout_s"]))
 
-    @router.post("/uploads", status_code=202, dependencies=[Depends(limit_job_submit)])
+    @router.post("/uploads", status_code=202, dependencies=submit_deps)
     async def upload(request: Request, session_id: str = Query(...), filename: str = Query(...),
                      content_length: Optional[int] = Header(default=None),
                      x_upload_sha256: Optional[str] = Header(default=None)) -> dict:
@@ -91,7 +96,7 @@ def make_upload_router(cfg: dict, orch, lane, jobs: dict) -> APIRouter:
 
         return _queue(spooled)
 
-    @router.post("/uploads/resumable", status_code=201, dependencies=[Depends(limit_job_submit)])
+    @router.post("/uploads/resumable", status_code=201, dependencies=submit_deps)
     def begin(body: ResumableBody) -> dict:
         """Open a chunked upload. The file then arrives by PUT, one chunk at a time."""
         try:
@@ -122,7 +127,7 @@ def make_upload_router(cfg: dict, orch, lane, jobs: dict) -> APIRouter:
         except UploadRejected as e:
             raise _refused(e) from None
 
-    @router.post("/uploads/resumable/{upload_id}/complete", status_code=202, dependencies=[Depends(limit_read)])
+    @router.post("/uploads/resumable/{upload_id}/complete", status_code=202, dependencies=complete_deps)
     async def complete(upload_id: str) -> dict:
         """Verify the whole file and queue it, returning what POST /uploads returns. A retry after a
         lost answer gets the same acknowledgement, not a second job."""

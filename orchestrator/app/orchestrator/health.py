@@ -93,6 +93,17 @@ def _cached_service_report(cfg: dict, queue) -> dict:
         return _probe_cache["report"]
 
 
+def _gate_status(orchestrator):
+    """Maintenance flag and startup readiness, when the server wired a gate (app/orchestrator/gate.py)."""
+    status = getattr(orchestrator, "gate_status", None)
+    if status is None:
+        return None
+    try:
+        return status()
+    except Exception as exc:  # noqa: BLE001 — health must remain available whatever the gate hits
+        return {"error": type(exc).__name__}
+
+
 def _targeted_status(orchestrator):
     status = getattr(orchestrator, "targeted_status", None)
     if status is None:
@@ -176,6 +187,8 @@ def health(orchestrator, *, probe_models: bool = False) -> dict:
         # Targeted HTTP dispatch: jobs this process is running, jobs registered by phase, and
         # whether the reconciler that resolves unowned targeted jobs is alive and current.
         "targeted_dispatch": _targeted_status(orchestrator),
+        # Whether new work is admitted right now: maintenance flag and bounded startup readiness.
+        "gate": _gate_status(orchestrator),
         "uploads_pending": getattr(orchestrator, "ingest_depth", lambda: 0)(),
         "last_job": {"job_id": last[0], "status": last[1]} if last else None,
         "failures": orchestrator.failures,

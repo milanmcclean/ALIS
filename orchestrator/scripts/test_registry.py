@@ -139,6 +139,7 @@ BASE = f"http://127.0.0.1:{PORT}"
 cfg_path.write_text(f"""environment: {env_name}
 source_root: "{tmp}"
 model_endpoint: "http://127.0.0.1:9/v1"
+startup_ready_timeout_s: 0   # a throwaway environment never waits on this dead model endpoint
 model_name: "none"
 embedding_backend: "hash"
 embedding_dim: 768

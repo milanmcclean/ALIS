@@ -94,6 +94,12 @@ sudo systemctl start mcclean-uiapi.service mcclean-frontend.service
    seconds (default 60) for the origin and BFF to answer, and stops with both
    endpoints' last status if they don't.
 
+   The acceptance compares the served SPA with the qualified release's identity in
+   `expected-identity.json` (bundle names and hashes). A front-end release that
+   changes the bundle must refresh that record from the pack's `SOURCE.txt`
+   (`spa_js_asset`, `spa_css_asset` and the `spa_*` hashes) before acceptance runs,
+   or the asset checks fail against the new build.
+
 7. HTTPS cut-over is separate. Fill host and certificate paths in
    `overlay/caddy/Caddyfile.office-https`, bind preview to loopback
    (`ALIS_UI_BIND=127.0.0.1` in the frontend drop-in), publish :443, keep

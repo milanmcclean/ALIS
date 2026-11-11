@@ -28,6 +28,7 @@ from typing import Any
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import JSONResponse
 
 from config.loader import load_config
 from app import checklists as checklist_catalog
@@ -50,6 +51,8 @@ from app.orchestrator.targeted import (
     TARGETED_DISPATCH,
     TargetedLifecycle,
 )
+from app.orchestrator.gate import build_gate
+from app.orchestrator.health import service_report
 from app.server.models import make_models_router
 from app.server.ops import make_ops_router
 from app.server.renders import make_render_router
@@ -74,6 +77,10 @@ _queue_runner: QueueRunner | None = None
 # process is alive and the reconciler that resolves targeted jobs no live worker owns.
 _targeted = TargetedLifecycle(_orch.queue)
 _orch.targeted_status = _targeted.status
+# New work is admitted only while the node is not in maintenance and, right after start, only once
+# its required dependencies answer, for a bounded wait. Reads are never gated. app/orchestrator/gate.py.
+_gate = build_gate(cfg, lambda: service_report(cfg, _orch.queue))
+_orch.gate_status = _gate.status
 _log = get_logger(__name__)
 
 # require_service_token is APP-WIDE on purpose: every route, including any added later, is guarded
@@ -95,6 +102,8 @@ async def _lifespan(_app: FastAPI):
     enabled = _queue_runner_enabled()
     # Liveness first, so another process never mistakes this one for dead once it owns jobs.
     _targeted.start()
+    # Readiness is armed here, so new work waits (bounded) for the dependencies to answer.
+    _gate.start()
     if isinstance(_orch.queue, RedisJobQueue):
         _recover_queue_at_start()
     if enabled:
@@ -105,6 +114,7 @@ async def _lifespan(_app: FastAPI):
         _queue_runner.start()
     yield
     # Stop resolving and stop starting new targeted work; executions already running finish.
+    _gate.stop()
     _targeted.stop()
     if _queue_runner:
         _queue_runner.stop()
@@ -192,10 +202,21 @@ def _persist_claim_failure(job: Job, failure: JobFailure) -> None:
     _orch.queue.update(job)
 
 
+def admit_submission() -> None:
+    """Refuse new work during maintenance, or while the node is still starting. Reads are never gated.
+
+    503 with the reason in the operator's or the gate's own words, and a Retry-After the BFF relays.
+    """
+    refusal = _gate.refusal()
+    if refusal:
+        raise HTTPException(status_code=503, detail=refusal.detail,
+                            headers={"Retry-After": str(refusal.retry_after_s)})
+
+
 # Uploads run on their own lane with one consumer. See app/uploads and app/orchestrator/queue.py.
 _ingest_lane = make_ingest_lane(_orch.queue)
 _upload_worker = UploadWorker(cfg, _orch, _ingest_lane, _jobs)
-app.include_router(make_upload_router(cfg, _orch, _ingest_lane, _jobs))
+app.include_router(make_upload_router(cfg, _orch, _ingest_lane, _jobs, admit=admit_submission))
 app.include_router(make_render_router(cfg))
 app.include_router(make_review_router(cfg))
 app.include_router(make_archive_router(cfg))
@@ -375,7 +396,7 @@ def _queue_runner_enabled() -> bool:
                 os.environ.get("ALIS_QUEUE_RUNNER_ENABLED") == "1")
 
 
-@app.post("/jobs", status_code=202, dependencies=[Depends(limit_job_submit)])
+@app.post("/jobs", status_code=202, dependencies=[Depends(limit_job_submit), Depends(admit_submission)])
 def submit_job(job: Job) -> dict:
     """Accept a Job, run it in a background thread, return immediately with the job_id."""
     capability = capability_for(job.application)
@@ -518,3 +539,14 @@ def checklists() -> dict:
 @app.get("/health", dependencies=[Depends(limit_health)])
 def health() -> dict:
     return _orch.health()
+
+
+# 200 while new work is admitted, 503 while in maintenance or still starting; the body is the gate's
+# state either way, so a deployment check can wait on this instead of guessing from `active`.
+@app.get("/ready", dependencies=[Depends(limit_read)])
+def ready():
+    status = _gate.status()
+    refusal = _gate.refusal()
+    if refusal is None:
+        return status
+    return JSONResponse(status_code=503, content=status, headers={"Retry-After": str(refusal.retry_after_s)})

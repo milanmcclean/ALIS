@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
+import { computeStatusText } from '../lib/status'
 
 export function ComputeStatus() {
   const [text, setText] = useState<string>('Checking the compute node…')
@@ -10,17 +11,7 @@ export function ComputeStatus() {
       try {
         const r = await api.status()
         if (!alive) return
-        if (r.orchestrator === 'down') {
-          setText('Compute node unavailable')
-          return
-        }
-        const queued = r.queue?.queued ?? r.pending ?? 0
-        const running = r.queue?.running ?? 0
-        if (queued + running > 0) {
-          setText(`Compute available · ${queued + running} job${queued + running === 1 ? '' : 's'} on the node`)
-        } else {
-          setText('Compute available')
-        }
+        setText(computeStatusText(r))
       } catch {
         if (alive) setText('Compute status unknown')
       }

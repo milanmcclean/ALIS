@@ -21,6 +21,12 @@ queue_backend: "memory"           # memory=in-process; redis=live Redis (contain
 queue_runner_enabled: false
 queue_runner_poll_s: 0.5
 result_retention_s: 1209600
+# New work is refused while the maintenance flag file exists (scripts/maintenance.py), and right after
+# start until the required dependencies answer, for at most startup_ready_timeout_s. 0 here: local
+# development must not wait on a model server that may not be running. The deployed default is 120. docs/DEPLOYMENT.md.
+startup_ready_timeout_s: 0
+startup_probe_interval_s: 2
+maintenance_flag_path: "data/maintenance.json"
 
 paths:
   incoming: "data/incoming"

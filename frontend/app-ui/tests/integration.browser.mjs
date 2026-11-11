@@ -164,7 +164,7 @@ try {
   out.signedIn = true
   // The status line shows a placeholder until the BFF answers; wait for an answer, not for the element.
   const computeStatus = ann.getByTestId('compute-status')
-  const computeStatusText = /Compute available|Compute node unavailable|Compute status unknown/
+  const computeStatusText = /Compute available|Compute node unavailable|Compute node starting|Compute node in maintenance|Compute status unknown/
   await computeStatus.filter({ hasText: computeStatusText }).waitFor({ timeout: 15000 }).catch(() => {})
   out.computeStatusShown = computeStatusText.test(await computeStatus.innerText())
 

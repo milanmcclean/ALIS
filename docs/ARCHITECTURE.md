@@ -102,6 +102,10 @@ workers and Redis stalls.
   | The job may have started | `interrupted_by_restart` or `execution_interrupted` | Only for job types that change nothing outside ALIS; `rendering_refinement` does |
   | The result couldn't be saved | `result_persistence_unavailable` | Yes |
 
+- **Admission.** Before a job or an upload is accepted, `app/orchestrator/gate.py` checks an operator's maintenance flag
+  and, for a bounded time after start, whether the required dependencies answer. A refusal is HTTP 503 with the reason
+  and a Retry-After, which the BFF relays; reads are never refused. `/health` adds a `gate` object, and `/ready` answers
+  200 only while new work is admitted. `test_submission_gate.py` covers it.
 - **Outages.** A submission while the queue is unavailable gets HTTP 503 and isn't accepted. Startup claim recovery
   keeps retrying in the background until Redis returns.
 - **Existing data.** No migration. Job records, results, the lanes and the fence keys are unchanged, and the new keys

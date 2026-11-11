@@ -98,6 +98,12 @@ queue_runner_poll_s: 0.5
 interactive_burst: 4
 # Terminal job artifacts are recoverable after an orchestrator restart, then expire automatically.
 result_retention_s: 1209600        # 14 days; align with upload session retention
+# New work is refused while the maintenance flag file exists (scripts/maintenance.py), and right after
+# start until Redis, Qdrant, the model server and the embedding server answer, for at most this many
+# seconds; then the gate opens and /health reports what is still down. docs/DEPLOYMENT.md.
+startup_ready_timeout_s: 120
+startup_probe_interval_s: 2
+maintenance_flag_path: "data/maintenance.json"
 
 paths:
   incoming: "data/incoming"

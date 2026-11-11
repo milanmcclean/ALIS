@@ -7,6 +7,7 @@ import type {
 } from '../types'
 import { sendResumable, sendUpload, uploadUrl, usesChunks, xhrResumableTransport } from '../lib/uploads'
 import type { PublicConnectorConfig } from '../lib/connectors'
+import type { ComputeStatusResponse } from '../lib/status'
 
 export const TOKEN_KEY = 'alis.token'
 
@@ -82,7 +83,7 @@ export const api = {
   // meta
   modes: () => req<{ modes: Mode[] }>('GET', '/modes'),
   health: () => req<{ ui_api: string; orchestrator: Record<string, unknown> }>('GET', '/health'),
-  status: () => req<{ orchestrator: string; queue: Record<string, number> | null; pending?: number | null }>('GET', '/status'),
+  status: () => req<ComputeStatusResponse>('GET', '/status'),
   checklists: () => req<ChecklistListing>('GET', '/checklists'),
 
   // conversations

@@ -777,13 +777,14 @@ def health() -> dict:
 
 @app.get("/api/status")
 def system_status(_user: dict = Depends(current_user)) -> dict:
-    """Signed-in compute snapshot. Queue counts only — no endpoints, tokens, or last-job ids."""
+    """Signed-in compute snapshot. Queue counts and whether new work is admitted (starting, or in
+    maintenance with the operator's reason) — no endpoints, tokens, paths, or last-job ids."""
     try:
         raw = gateway.health()
     except Exception:  # noqa: BLE001
-        return {"orchestrator": "down", "queue": None}
+        return {"orchestrator": "down", "queue": None, "gate": None}
     if not isinstance(raw, dict):
-        return {"orchestrator": "unknown", "queue": None}
+        return {"orchestrator": "unknown", "queue": None, "gate": None}
     queue = raw.get("queue") if isinstance(raw.get("queue"), dict) else {}
     statuses = queue.get("statuses") if isinstance(queue.get("statuses"), dict) else {}
     public_queue = {
@@ -796,6 +797,24 @@ def system_status(_user: dict = Depends(current_user)) -> dict:
         "orchestrator": raw.get("status", "unknown"),
         "queue": public_queue or None,
         "pending": pending,
+        "gate": _public_gate(raw.get("gate")),
+    }
+
+
+def _public_gate(gate: Any) -> Optional[dict]:
+    """What a user may know about admission: whether new work is taken, the startup phase, and the
+    operator's maintenance reason. Who set the flag and where it lives stay on the node."""
+    if not isinstance(gate, dict):
+        return None
+    readiness = gate.get("readiness") if isinstance(gate.get("readiness"), dict) else {}
+    maintenance = gate.get("maintenance") if isinstance(gate.get("maintenance"), dict) else None
+    phase = readiness.get("phase")
+    until = maintenance.get("until") if maintenance else None
+    return {
+        "admitting": bool(gate.get("admitting", True)),
+        "phase": phase if isinstance(phase, str) else None,
+        "maintenance": {"reason": str(maintenance.get("reason") or "maintenance"),
+                        "until": until if isinstance(until, str) else None} if maintenance else None,
     }
 
 
@@ -1053,6 +1072,29 @@ def _orchestrator_refusal(e: Exception) -> Optional[tuple[int, str]]:
     return status, detail if isinstance(detail, str) else "the orchestrator refused this job"
 
 
+def _submission_refusal(e: Exception) -> Optional[tuple[int, str, dict]]:
+    """A refusal of a new job, in the orchestrator's own words. Besides the refusals above, a 503 that
+    carries a reason is the admission gate: the node is in maintenance or still starting. It is relayed
+    with its Retry-After, so the UI can say when to try again. A 503 without a reason stays an outage."""
+    refused = _orchestrator_refusal(e)
+    if refused:
+        return refused[0], refused[1], {}
+    response = getattr(e, "response", None)
+    if getattr(response, "status_code", None) != 503:
+        return None
+    try:
+        detail = response.json().get("detail")
+    except Exception:  # noqa: BLE001
+        detail = None
+    if not isinstance(detail, str) or not detail.strip():
+        return None
+    headers: dict = {}
+    retry = (getattr(response, "headers", None) or {}).get("Retry-After")
+    if retry:
+        headers["Retry-After"] = str(retry)
+    return 503, detail, headers
+
+
 CHECKLIST_APPLICATIONS = ("checklist_check", "checklist_draft")
 
 
@@ -1113,13 +1155,13 @@ def submit_job(body: JobBody, user: dict = Depends(current_user)) -> dict:
             parameters=parameters,
         )
     except Exception as e:  # noqa: BLE001
-        refused = _orchestrator_refusal(e)
-        status, detail = (refused if refused else (502, "The orchestrator is unavailable."))
+        refused = _submission_refusal(e)
+        status, detail, headers = (refused if refused else (502, "The orchestrator is unavailable.", {}))
         try:
             store.add_message(cid, "assistant", detail, meta={"status": "failed"})
         except Exception:  # noqa: BLE001 — still tell the client even if history cannot be saved
             pass
-        raise HTTPException(status, detail)
+        raise HTTPException(status, detail, headers=headers or None)
 
     store.record_job(job_id, cid, user["id"], mode["id"])
     return {"job_id": job_id, "conversation_id": cid}

@@ -56,10 +56,15 @@ rm -f "$STAGE/frontend/deploy/dell-stage/pack.sh" \
       "$STAGE/frontend/deploy/dell-stage/test_dell_stage.py"
 
 spa_hash() { hash "$1" | awk '{print $1}'; }
-SPA_HTML="$(spa_hash "$STAGE/frontend/app-ui/dist/index.html")"
-SPA_JS="$(spa_hash "$STAGE/frontend/app-ui/dist/assets/index-D0QLCSdB.js")"
-SPA_CSS="$(spa_hash "$STAGE/frontend/app-ui/dist/assets/index-BzEjWoZo.css")"
-SPA_BRAND="$(spa_hash "$STAGE/frontend/app-ui/dist/brand-mark.png")"
+DIST="$STAGE/frontend/app-ui/dist"
+# Vite names the bundles by content hash, so take them from the index this pack serves.
+SPA_JS_ASSET="$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.js' "$DIST/index.html" | head -1 || true)"
+SPA_CSS_ASSET="$(grep -oE 'assets/index-[A-Za-z0-9_-]+\.css' "$DIST/index.html" | head -1 || true)"
+[ -n "$SPA_JS_ASSET" ] && [ -n "$SPA_CSS_ASSET" ] || { echo "FAIL: dist/index.html names no hashed bundle"; exit 1; }
+SPA_HTML="$(spa_hash "$DIST/index.html")"
+SPA_JS="$(spa_hash "$DIST/$SPA_JS_ASSET")"
+SPA_CSS="$(spa_hash "$DIST/$SPA_CSS_ASSET")"
+SPA_BRAND="$(spa_hash "$DIST/brand-mark.png")"
 install -m 0755 "$FRONTEND/app-ui/serve.sh" "$STAGE/frontend/app-ui/serve.sh"
 
 {
@@ -73,7 +78,9 @@ install -m 0755 "$FRONTEND/app-ui/serve.sh" "$STAGE/frontend/app-ui/serve.sh"
   echo "service_overlay mcclean-frontend.service mcclean-uiapi.service"
   echo "sqlite_modes unchanged_by_apply; owner_script=correct-sqlite-mode.sh dir=700 db=600"
   echo "spa_index_html $SPA_HTML"
+  echo "spa_js_asset /$SPA_JS_ASSET"
   echo "spa_js $SPA_JS"
+  echo "spa_css_asset /$SPA_CSS_ASSET"
   echo "spa_css $SPA_CSS"
   echo "spa_brand $SPA_BRAND"
   echo "acceptance_runner post_install_acceptance.py"
