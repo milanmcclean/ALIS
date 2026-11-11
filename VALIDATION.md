@@ -139,7 +139,9 @@ A gate's record states:
 
 - Environment: the compute node's installed release `73425a2` (this repository's `57e9d98` carries the identical
   runner); Linux 6.17 on ARM64; Ollama serving `qwen3:30b-a3b-instruct-2507-q8_0` with every layer on the GPU;
-  nothing resident before the run.
+  nothing resident before the run. The installed `3923f1e` runs the same runtime: every application directory,
+  configuration file, unit file and environment of its tree hashes identically to the `73425a2` tree this run used, and
+  only the gate-runner scripts differ.
 - Procedure: `hardware_gate_g1.py` on the node, owner-gated, against the installed orchestrator on its loopback port.
   One question drawn from a building-code passage in the curated index, asking within what distance of a pool's or
   tub's water edge glazing counts as a hazardous location; expected token `60`, which does not occur in the question.
