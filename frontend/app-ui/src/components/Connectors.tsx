@@ -10,6 +10,7 @@ import {
 import { sessionAwareError } from '../lib/request'
 import { useUi } from '../state/ui'
 import type { ConnectorType } from '../types'
+import { AiProviders } from './AiProviders'
 import { CloseIcon, PlugIcon } from './icons'
 
 function blankForm(type = '') {
@@ -253,6 +254,8 @@ function ConnectorsPanel() {
             </form>
           )}
         </section>
+
+        <AiProviders />
 
         <SecretsSection />
       </div>

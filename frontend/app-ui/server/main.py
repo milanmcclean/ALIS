@@ -41,7 +41,10 @@ from pydantic import BaseModel
 
 from gateway.gateway import Gateway, RemoteOrchestratorClient  # noqa: E402
 
+import uuid  # noqa: E402
+
 import adminsvc  # noqa: E402
+import ai_providers  # noqa: E402
 import uploads  # noqa: E402
 from authpolicy import RateLimiter, WeakPassword, validate_password  # noqa: E402
 import store as store_module  # noqa: E402
@@ -1623,6 +1626,120 @@ def my_connector_test(connector_id: str, user: dict = Depends(current_user)) -> 
                        detail=f"{type_id}: {'ok' if result.get('ok') else 'failed'}")
     # Honest status: only 'connected' when the probe actually initialized.
     return {"status": "connected" if result.get("ok") else "unreachable", **result}
+
+
+# ── external AI providers (user-owned keys; every request leaves the building) ─────────────────────
+def _ai_providers(user_id: str) -> list:
+    v = store.get_settings(user_id).get("ai_providers")
+    return v if isinstance(v, list) else []
+
+
+class AIProviderBody(BaseModel):
+    name: str
+    base_url: str
+    api_key: str
+    kind: str = "openai_compatible"
+
+
+def _require_ai_providers() -> None:
+    if not ai_providers.enabled():
+        raise HTTPException(403, "External AI providers are turned off on this deployment.")
+
+
+@app.get("/api/me/ai-providers")
+def my_ai_providers(user: dict = Depends(current_user)) -> dict:
+    """Metadata only. Keys are stored encrypted per user and are never returned here. `enabled` says
+    whether the deployment allows external providers; stored ones are listed either way so they can be
+    removed."""
+    return {"enabled": ai_providers.enabled(), "providers": _ai_providers(user["id"]),
+            "disclosure": "These are external services. Selecting one routes that request's content "
+                          "outside the building; local ALIS inference stays the default."}
+
+
+@app.post("/api/me/ai-providers", status_code=201)
+def my_ai_provider_add(body: AIProviderBody, user: dict = Depends(current_user)) -> dict:
+    _require_ai_providers()
+    if body.kind not in ai_providers.SUPPORTED_KINDS:
+        raise HTTPException(400, "That provider kind isn't supported. Use a user-owned key against an OpenAI-compatible base URL.")
+    name = (body.name or "").strip()[:80]
+    base_url = (body.base_url or "").strip()[:300]
+    if not name or not base_url.startswith(("http://", "https://")):
+        raise HTTPException(400, "A name and an http(s) base URL are required.")
+    if not (body.api_key or "").strip():
+        raise HTTPException(400, "An API key is required.")
+    refused = ai_providers.destination_error(base_url)
+    if refused:
+        raise HTTPException(400, f"That base URL can't be used: {refused}.")
+    providers = _ai_providers(user["id"])
+    if len(providers) >= 20:
+        raise HTTPException(400, "Too many providers.")
+    pid = uuid.uuid4().hex
+    store.put_secret(user["id"], f"aiprovider:{pid}", body.api_key.strip())  # encrypted; never returned
+    meta = {"id": pid, "name": name, "base_url": base_url, "kind": body.kind, "external": True}
+    store.set_setting(user["id"], "ai_providers", [*providers, meta])
+    result = ai_providers.verify(base_url, body.api_key.strip())
+    store.record_audit(user["username"], "ai_provider.added", target=pid,
+                       detail=f"{name}: {'verified' if result.get('ok') else 'unverified'}")  # no key in the record
+    return {"provider": meta, "verification": {"status": "connected" if result.get("ok") else "unverified", **result}}
+
+
+@app.post("/api/me/ai-providers/{provider_id}/verify")
+def my_ai_provider_verify(provider_id: str, user: dict = Depends(current_user)) -> dict:
+    _require_ai_providers()
+    meta = next((x for x in _ai_providers(user["id"]) if x.get("id") == provider_id), None)
+    if not meta:
+        raise HTTPException(404, "Not Found")
+    key = store.read_secret(user["id"], f"aiprovider:{provider_id}")
+    if not key:
+        raise HTTPException(409, "This provider has no stored key.")
+    result = ai_providers.verify(meta["base_url"], key)
+    store.record_audit(user["username"], "ai_provider.verify", target=provider_id, detail="ok" if result.get("ok") else "failed")
+    return {"status": "connected" if result.get("ok") else "unverified", "external": True, **result}
+
+
+class AIChatBody(BaseModel):
+    model: str
+    message: str
+    consent: bool = False
+
+
+@app.post("/api/me/ai-providers/{provider_id}/chat")
+def my_ai_provider_chat(provider_id: str, body: AIChatBody, user: dict = Depends(current_user)) -> dict:
+    """Route one message to the user's external provider. External transfer is opt-in per request
+    (consent), server-side selected by id, bounded, and audited WITHOUT the content or the key. Local
+    ALIS inference stays the default; this endpoint is only reached by an explicit external selection."""
+    _require_ai_providers()
+    meta = next((x for x in _ai_providers(user["id"]) if x.get("id") == provider_id), None)
+    if not meta:
+        raise HTTPException(404, "Not Found")
+    if body.consent is not True:
+        raise HTTPException(403, "Sending this to an external provider needs explicit consent for this request.")
+    msg = (body.message or "").strip()
+    if not msg:
+        raise HTTPException(400, "empty message")
+    if len(msg) > 16000:
+        raise HTTPException(413, "This message is too long to send to an external provider.")
+    model = (body.model or "").strip()[:120]
+    key = store.read_secret(user["id"], f"aiprovider:{provider_id}")
+    if not key:
+        raise HTTPException(409, "This provider has no stored key.")
+    result = ai_providers.chat(meta["base_url"], key, model, [{"role": "user", "content": msg}])
+    store.record_audit(user["username"], "ai_provider.chat", target=provider_id,
+                       detail=f"{meta['name']} {model}: {'ok' if result.get('ok') else 'failed'}")  # no content, no key
+    if not result.get("ok"):
+        raise HTTPException(429 if result.get("retry") else 502, result.get("error", "The external request failed."))
+    return {"content": result["content"], "model": result.get("model"), "external": True, "provider": provider_id}
+
+
+@app.delete("/api/me/ai-providers/{provider_id}")
+def my_ai_provider_delete(provider_id: str, user: dict = Depends(current_user)) -> dict:
+    providers = _ai_providers(user["id"])
+    if not any(x.get("id") == provider_id for x in providers):
+        raise HTTPException(404, "Not Found")
+    store.set_setting(user["id"], "ai_providers", [x for x in providers if x.get("id") != provider_id])
+    store.delete_secret(user["id"], f"aiprovider:{provider_id}")  # revocation: the key is gone
+    store.record_audit(user["username"], "ai_provider.removed", target=provider_id)
+    return {"deleted": provider_id}
 
 
 # ── routes: review / sign-off (user|admin; the organization's flagged queue) ─────

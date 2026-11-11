@@ -127,6 +127,16 @@ export const api = {
   connectors: () => req<{ connectors: Array<Connector | null>; types: ConnectorType[] }>('GET', '/me/connectors'),
   addConnector: (body: { type: string; name: string; config: PublicConnectorConfig }) =>
     req<{ connector: Connector }>('POST', '/me/connectors', body),
+  // Personal external AI providers: user-owned API keys against an OpenAI-compatible endpoint.
+  aiProviders: () =>
+    req<{ enabled: boolean; providers: Array<{ id: string; name: string; base_url: string; kind: string; external: boolean }>; disclosure: string }>('GET', '/me/ai-providers'),
+  addAiProvider: (body: { name: string; base_url: string; api_key: string; kind?: string }) =>
+    req<{ provider: { id: string; name: string; base_url: string; kind: string; external: boolean };
+         verification: { status: string; models?: string[]; error?: string } }>('POST', '/me/ai-providers', body),
+  verifyAiProvider: (id: string) =>
+    req<{ status: string; external: boolean; models?: string[]; error?: string }>('POST', `/me/ai-providers/${encodeURIComponent(id)}/verify`),
+  removeAiProvider: (id: string) =>
+    req<{ deleted: string }>('DELETE', `/me/ai-providers/${encodeURIComponent(id)}`),
   deleteConnector: (id: string) =>
     req<{ deleted: string }>('DELETE', `/me/connectors/${encodeURIComponent(id)}`),
   secrets: () => req<{ secrets: Array<{ name: string; created_at: number; updated_at: number }> }>('GET', '/me/secrets'),

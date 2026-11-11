@@ -11,6 +11,7 @@ function userStore(name) {
     types: [],
     connectors: [],
     secrets: [],
+    providers: [],
     token: `${name}-token`,
     user: { id: `${name}-id`, username: name, display_name: name, role: 'member' },
   }
@@ -47,6 +48,10 @@ async function attachMocks(page, who) {
     if (path.startsWith('/api/me/settings/')) return json(route, 200, { settings: {} })
     if (path === '/api/engines') return json(route, 200, { engines: [], selected: null, available: false })
     if (path === '/api/status') return json(route, 200, { orchestrator: 'ok', queue: { queued: 0, running: 0 } })
+    // Personal AI providers now render in the same modal; load them cleanly so no error alert appears.
+    if (path === '/api/me/ai-providers' && method === 'GET') {
+      return json(route, 200, { enabled: false, providers: store.providers, disclosure: 'These are external services. Selecting one routes that request outside the building; local inference stays the default.' })
+    }
     if (path === '/api/me/secrets' && method === 'GET') {
       return json(route, 200, { secrets: store.secrets })
     }
@@ -120,6 +125,9 @@ try {
   await annPage.locator('[data-testid=nav-connectors]').click()
   await annPage.waitForSelector('[data-testid=connectors-modal]')
   results.annModal = true
+  // The mock deployment has external providers off: the section says so and offers no add form.
+  await annPage.getByTestId('providers-off').waitFor()
+  results.annProvidersOffWithoutForm = (await annPage.getByTestId('provider-form').count()) === 0
   results.annConnectorPasswordFields = await annPage.locator('[data-testid=connector-form] input[type=password]').count()
   await annPage.fill('[data-testid=connector-name]', 'Ann Revit')
   await annPage.fill('[data-testid=connector-url]', 'javascript:alert(1)')
@@ -238,6 +246,7 @@ try {
 console.log(JSON.stringify(results, null, 2))
 assert.equal(results.annConnectorPasswordFields, 0)
 assert.equal(results.annModal, true)
+assert.equal(results.annProvidersOffWithoutForm, true)
 assert.equal(results.annSecretStoredByName, true)
 assert.equal(results.annSecretValueNotShown, true)
 assert.equal(results.annSecretDoesNotClaimConnected, true)

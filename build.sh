@@ -95,6 +95,8 @@ run frontend/app-ui/server test_mcp_transport env PYTHONPATH=.:../.. ALIS_ORCH_T
   uv run --project "$ROOT/frontend" python test_mcp_transport.py
 run frontend/app-ui/server test_mcp_security env PYTHONPATH=.:../.. ALIS_ORCH_TOKEN=test-only-token \
   uv run --project "$ROOT/frontend" python test_mcp_security.py
+run frontend/app-ui/server test_ai_providers env PYTHONPATH=.:../.. ALIS_ORCH_TOKEN=test-only-token \
+  uv run --project "$ROOT/frontend" python test_ai_providers.py
 [ -f "$ROOT/frontend/app-ui/server/test_job_failure.py" ] && \
   run frontend/app-ui/server test_job_failure env PYTHONPATH=.:../.. ALIS_ORCH_TOKEN=test-only-token \
     uv run --project "$ROOT/frontend" python test_job_failure.py
