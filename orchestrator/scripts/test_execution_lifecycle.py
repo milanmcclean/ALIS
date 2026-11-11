@@ -57,9 +57,12 @@ def role_main(argv: list[str]) -> None:
     os.environ["ALIS_IGNORE_DEPLOY_OVERLAY"] = "1"
     os.environ["ALIS_ORCH_TOKEN"] = "lifecycle-test-token-0123456789abcdef"
     if args.runner:
+        # The runner starts only when requested and acknowledged (app/orchestrator/runner_policy.py).
         os.environ["ALIS_QUEUE_RUNNER_ENABLED"] = "1"
+        os.environ["ALIS_QUEUE_RUNNER_ACK"] = "reviewed"
     else:
         os.environ.pop("ALIS_QUEUE_RUNNER_ENABLED", None)
+        os.environ.pop("ALIS_QUEUE_RUNNER_ACK", None)
 
     import asyncio
     import redis as redislib
@@ -263,7 +266,7 @@ class Harness:
         import yaml
         cfg = dict(self.base_cfg)
         cfg.update(queue_backend="redis", queue_url=self.url(db), queue_runner_enabled=runner,
-                   queue_runner_poll_s=0.5)
+                   queue_runner_ack="reviewed" if runner else "", queue_runner_poll_s=0.5)
         # Unique per Redis server and database: scenarios with private servers share a DB number.
         port = self.base_url.rsplit(":", 1)[-1]
         path = self.workdir / f"config-{port}-{db}-{'runner' if runner else 'targeted'}.yaml"

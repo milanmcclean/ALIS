@@ -90,8 +90,11 @@ rag_min_score: 0.55
 queue_url: "redis://localhost:6379"
 queue_backend: "redis"            # live Redis (container stack)
 # Do not drain historical queue evidence during installation. Enable only in a
-# separately approved maintenance window after queue inspection.
+# separately approved maintenance window after queue inspection, and then with both keys: the
+# request below and queue_runner_ack: "reviewed". A request without the acknowledgement stays off
+# and /health says so (app/orchestrator/runner_policy.py); the redeploy script checks the result.
 queue_runner_enabled: false
+queue_runner_ack: ""
 queue_runner_poll_s: 0.5
 # At most four interactive claims in a row while heavy work is waiting. This keeps
 # conversation latency responsive without starving the heavy lane indefinitely.

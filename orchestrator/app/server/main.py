@@ -51,8 +51,10 @@ from app.orchestrator.targeted import (
     TARGETED_DISPATCH,
     TargetedLifecycle,
 )
+from app.orchestrator.alerts import AlertBoard, log as alerts_log
 from app.orchestrator.gate import build_gate
 from app.orchestrator.health import service_report
+from app.orchestrator.runner_policy import runner_policy
 from app.server.models import make_models_router
 from app.server.ops import make_ops_router
 from app.server.renders import make_render_router
@@ -73,9 +75,13 @@ _orch = Orchestrator(cfg, retriever=make_retriever(cfg))
 _jobs: dict[str, Job] = {}          # server-local job store (reference-stable for in-place mutation)
 _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="job-worker")
 _queue_runner: QueueRunner | None = None
+# Dependency outage alerts: one ALERT line per transition on the alis.alerts logger, state on /health.
+# The heartbeat below is the Redis write path, so each beat is an observation. app/orchestrator/alerts.py.
+_alerts = AlertBoard(names=("redis",) if isinstance(_orch.queue, RedisJobQueue) else ())
+_orch.alerts_status = _alerts.status
 # Ownership of targeted HTTP jobs accepted by this process, plus the heartbeat that proves this
 # process is alive and the reconciler that resolves targeted jobs no live worker owns.
-_targeted = TargetedLifecycle(_orch.queue)
+_targeted = TargetedLifecycle(_orch.queue, on_beat=_alerts.observe_heartbeat)
 _orch.targeted_status = _targeted.status
 # New work is admitted only while the node is not in maintenance and, right after start, only once
 # its required dependencies answer, for a bounded wait. Reads are never gated. app/orchestrator/gate.py.
@@ -98,8 +104,12 @@ async def _lifespan(_app: FastAPI):
     global _queue_runner
     _upload_worker.start()
     # Explicitly disabled by default: preserved queue state must be reviewed
-    # before a consumer is allowed to claim anything during installation.
-    enabled = _queue_runner_enabled()
+    # before a consumer is allowed to claim anything during installation. A request without that
+    # acknowledgement is refused here, once and loudly; dispatch stays HTTP-owned.
+    policy = runner_policy(cfg, os.environ)
+    if policy["enforced"]:
+        alerts_log.error("ALERT queue runner %s", policy["enforced"])
+    enabled = policy["enabled"]
     # Liveness first, so another process never mistakes this one for dead once it owns jobs.
     _targeted.start()
     # Readiness is armed here, so new work waits (bounded) for the dependencies to answer.
@@ -392,8 +402,8 @@ def _is_queue_outage(error: Exception) -> bool:
 
 
 def _queue_runner_enabled() -> bool:
-    return bool(cfg.get("queue_runner_enabled", False) or
-                os.environ.get("ALIS_QUEUE_RUNNER_ENABLED") == "1")
+    """Requested and acknowledged (app/orchestrator/runner_policy.py); a bare request stays off."""
+    return runner_policy(cfg, os.environ)["enabled"]
 
 
 @app.post("/jobs", status_code=202, dependencies=[Depends(limit_job_submit), Depends(admit_submission)])

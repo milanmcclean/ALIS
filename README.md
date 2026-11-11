@@ -223,6 +223,7 @@ Settings come from `config/config.<env>.yaml`, selected by `ALIS_CONFIG`. Tracke
 | [docs/MODELS.md](docs/MODELS.md) | Every model, routing, the memory constraint |
 | [docs/PARSING.md](docs/PARSING.md) | Reading a sheet, curated ingest, exclusions |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Three-tier topology, redeploy |
+| [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operating the installation: outages, maintenance, rollback, restore |
 | [docs/EXTENDING.md](docs/EXTENDING.md) | Plug-in points and what still needs wiring |
 | [SECURITY.md](SECURITY.md) | Trust boundaries and hardening |
 | [INSTALLATION.md](INSTALLATION.md) | Installing, in order, with the firewall and privilege hardening |

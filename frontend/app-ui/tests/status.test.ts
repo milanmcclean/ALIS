@@ -36,11 +36,26 @@ test('queue counts read as before, with or without a gate', () => {
   assert.equal(computeStatusText({ orchestrator: 'degraded', queue: null, pending: 0, gate: { admitting: true, phase: 'ready', maintenance: null } }), 'Compute available')
 })
 
+test('an active alert reads degraded and names the dependency in plain words', () => {
+  assert.equal(
+    computeStatusText({ ...idle, alerts: { active: ['redis'], queue: { state: 'down', downForS: 42 } } }),
+    'Compute node degraded · queue store unavailable',
+  )
+  assert.equal(computeStatusText({ ...idle, alerts: { active: ['ocr'], queue: null } }), 'Compute node degraded · ocr unavailable')
+  assert.equal(computeStatusText({ ...idle, alerts: { active: [], queue: { state: 'up', downForS: null } } }), 'Compute available')
+  // Maintenance and starting take precedence: the operator's word over a dependency's.
+  assert.equal(
+    computeStatusText({ ...idle, alerts: { active: ['redis'], queue: null }, gate: { admitting: false, phase: 'ready', maintenance: { reason: 'planned', until: null } } }),
+    'Compute node in maintenance · planned',
+  )
+})
+
 test('every text the line can show is one the browser test waits for', () => {
   for (const r of [
     { orchestrator: 'down', queue: null },
     { ...idle, gate: { admitting: false, phase: 'starting', maintenance: null } },
     { ...idle, gate: { admitting: false, phase: 'ready', maintenance: { reason: 'x', until: null } } },
+    { ...idle, alerts: { active: ['redis'], queue: null } },
     idle,
   ]) assert.match(computeStatusText(r), COMPUTE_STATUS_TEXT)
   assert.match('Compute status unknown', COMPUTE_STATUS_TEXT)

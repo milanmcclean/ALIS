@@ -87,6 +87,26 @@ New work is admitted only when the compute node can take it. Work already accept
   before. `GET /ready` is 200 once new work is admitted, so a deployment check waits on it rather than on `systemctl
   is-active`, which reports active before the service listens.
 
+### Alerts and the queue runner
+
+- **Outage alerts.** The orchestrator's process heartbeat writes to Redis every two seconds, and each attempt is an
+  observation of the queue store. Two consecutive failures open an outage, dated from the first; the next success closes
+  it. Each transition is one line on the `alis.alerts` logger, which the journal keeps: `ALERT redis outage began at
+  <time> after <n> consecutive failures: <error>` at ERROR, and `ALERT redis outage ended after <n> s` at WARNING. Nothing
+  is logged per failure, so an hour's outage is two lines. Read them with `journalctl -u <orchestrator unit> | grep ALERT`.
+  `/health` reports the state under `alerts` (`active`, and for each dependency `state`, `since`, `down_for_s`, `outages`
+  and `last_outage`); the BFF relays `active` and the queue store's state, and the UI's status line reads
+  "Compute node degraded" while something is down. Submissions during the outage get HTTP 503 as before. Alerting is
+  in-process: it reaches the journal, `/health` and the UI, and no pager. [RUNBOOK.md](RUNBOOK.md#queue-store-outage)
+  says what to do.
+- **The queue runner stays off.** The background runner, whose execution is at-least-once (README, known limitations),
+  starts only when it is both requested (`queue_runner_enabled: true`, or `ALIS_QUEUE_RUNNER_ENABLED=1`) and
+  acknowledged (`queue_runner_ack: "reviewed"`, or `ALIS_QUEUE_RUNNER_ACK=reviewed`), the acknowledgement meaning the
+  preserved queue state was reviewed first. A request without it stays off: the service logs one `ALERT queue runner`
+  line at start, and `/health` reports `queue_runner.requested` true, `enabled` false and the reason under `enforced`.
+  The redeploy's verification compares `queue_runner.enabled` with `EXPECT_QUEUE_RUNNER` (default `false`) and rolls
+  back on a mismatch, so a deployment cannot turn the runner on unnoticed.
+
 ### Redeploying the orchestrator
 
 From a checkout, on the machine with the repository:

@@ -150,12 +150,49 @@ check("malformed gate fields are tolerated and typed",
       gate == {"admitting": True, "phase": None, "maintenance": {"reason": "maintenance", "until": None}}, str(gate))
 
 
+# ── /api/status relays dependency outages, without the node's failure details ────────────────────
+_health.clear()
+_health.update({"status": "degraded", "queue": {"pending": 0, "statuses": {}},
+                "alerts": {"active": ["redis"],
+                           "redis": {"state": "down", "since": "2026-01-01T00:00:00Z", "down_for_s": 42.5, "consecutive_failures": 21,
+                                     "detail": "Error 111 connecting to 127.0.0.1:6379", "outages": 1,
+                                     "last_outage": {"began": "2026-01-01T00:00:00Z", "ended": None, "duration_s": None, "detail": "x"}}}})
+body = client.get("/api/status", headers=AUTH).json()
+check("an active queue-store outage is exposed with its duration",
+      body["alerts"] == {"active": ["redis"], "queue": {"state": "down", "downForS": 42.5}}, str(body["alerts"]))
+check("the failure detail, counts and history stay on the node",
+      "6379" not in str(body) and "consecutive" not in str(body) and "last_outage" not in str(body))
+
+_health.clear()
+_health.update({"status": "ok", "queue": {"pending": 0, "statuses": {}},
+                "alerts": {"active": [], "redis": {"state": "up", "since": "2026-01-01T00:01:00Z", "down_for_s": None,
+                                                   "consecutive_failures": 0, "detail": None, "outages": 1, "last_outage": {}}}})
+body = client.get("/api/status", headers=AUTH).json()
+check("a recovered queue store reads up with nothing active",
+      body["alerts"] == {"active": [], "queue": {"state": "up", "downForS": None}}, str(body["alerts"]))
+
+_health.clear()
+_health.update({"status": "ok", "queue": {"pending": 0, "statuses": {}}, "alerts": {"active": []}})
+check("an in-memory queue has no queue-store entry",
+      client.get("/api/status", headers=AUTH).json()["alerts"] == {"active": [], "queue": None})
+
+_health.clear()
+_health.update({"status": "ok", "queue": {"pending": 0, "statuses": {}}})
+check("an orchestrator without alerts reports alerts None", client.get("/api/status", headers=AUTH).json()["alerts"] is None)
+
+_health.clear()
+_health.update({"status": "ok", "alerts": {"active": [7, "redis", None], "redis": {"state": 3, "down_for_s": "soon"}}})
+body = client.get("/api/status", headers=AUTH).json()
+check("malformed alert fields are tolerated and typed", body["alerts"] == {"active": ["redis"], "queue": None}, str(body["alerts"]))
+
+
 def _down():
     raise ConnectionError("down")
 
 
 main.gateway.health = _down
 body = client.get("/api/status", headers=AUTH).json()
-check("a down orchestrator reports down with gate None", body == {"orchestrator": "down", "queue": None, "gate": None}, str(body))
+check("a down orchestrator reports down with gate and alerts None",
+      body == {"orchestrator": "down", "queue": None, "gate": None, "alerts": None}, str(body))
 
 print(f"=== test_submission_gate_relay: PASS ({len(PASSED)} checks) ===")

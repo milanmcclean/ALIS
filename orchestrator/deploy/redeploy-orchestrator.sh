@@ -54,6 +54,9 @@ KB_COLLECTION="${KB_COLLECTION-${MCCLEAN_KB_COLLECTION-alis_kb}}"   # set empty 
 SECRETS_FILE="${SECRETS_FILE:-$HOME/.alis-secrets/secrets.env}"
 BACKUP_DIR="${BACKUP_DIR:-$HOME/alis-backups}"
 VERIFY_SECONDS="${VERIFY_SECONDS:-120}"
+# What /health must report for queue_runner.enabled after the restart. The runner ships off; a deployment
+# that turns it on deliberately sets this to true. Anything else fails verification and rolls back.
+EXPECT_QUEUE_RUNNER="${EXPECT_QUEUE_RUNNER:-false}"
 INGEST_EXCLUSIONS_FILE="${INGEST_EXCLUSIONS_FILE:-}"
 ALLOW_NOOP="${ALLOW_NOOP:-0}"
 EXCLUSIONS_TARGET="$TARGET/config/ingest_exclusions.txt"
@@ -153,6 +156,23 @@ verify() { # runs after a restart. Returns non-zero on the first failed check.
   check "/docs is off"                    "$(http_code /docs)"                404 || return 1
   check "/openapi.json is off"            "$(http_code /openapi.json)"        404 || return 1
   check "upload route is present"         "$(http_code /uploads/limits token)" 200 || return 1
+  check "queue runner enabled is $EXPECT_QUEUE_RUNNER" "$(health_field queue_runner.enabled)" "$EXPECT_QUEUE_RUNNER" || return 1
+}
+
+health_field() { # one dotted field of /health, read with the token, printed as JSON (true/false/null/"text")
+  local tok
+  tok="$(sed -n 's/^ALIS_ORCH_TOKEN=//p' "$SECRETS_FILE" | head -1)"
+  printf 'header = "Authorization: Bearer %s"\n' "$tok" \
+    | curl -s -K - -m 10 "$ORCH_URL/health" 2>/dev/null \
+    | PYTHONDONTWRITEBYTECODE=1 "$PY" -c '
+import json, sys
+try:
+    node = json.load(sys.stdin)
+except ValueError:
+    print("unreadable"); raise SystemExit
+for key in sys.argv[1].split("."):
+    node = node.get(key) if isinstance(node, dict) else None
+print(json.dumps(node))' "$1" 2>/dev/null || echo unreadable
 }
 
 check_preserved() {

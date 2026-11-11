@@ -107,7 +107,14 @@ workers and Redis stalls.
   and a Retry-After, which the BFF relays; reads are never refused. `/health` adds a `gate` object, and `/ready` answers
   200 only while new work is admitted. `test_submission_gate.py` covers it.
 - **Outages.** A submission while the queue is unavailable gets HTTP 503 and isn't accepted. Startup claim recovery
-  keeps retrying in the background until Redis returns.
+  keeps retrying in the background until Redis returns. The heartbeat doubles as the Redis probe: `app/orchestrator/alerts.py`
+  turns two consecutive failed beats into one `ALERT ... outage began` line in the journal and a `down` state under
+  `alerts` on `/health`, and the next good beat into the `ended` line. Nothing is logged per failure. `test_outage_alerts.py`
+  covers it.
+- **Runner policy.** The optional background runner starts only when `app/orchestrator/runner_policy.py` sees both the
+  request (`queue_runner_enabled`) and the acknowledgement that the preserved queue state was reviewed
+  (`queue_runner_ack: "reviewed"`). A request alone is refused, logged once as an `ALERT`, and reported on `/health`
+  under `queue_runner`. `test_runner_enforcement.py` covers it, including the redeploy's check of the flag.
 - **Existing data.** No migration. Job records, results, the lanes and the fence keys are unchanged, and the new keys
   are empty except while a job is in flight. `/health` adds a `targeted_dispatch` object, and `queue.lanes` adds
   `targeted`.

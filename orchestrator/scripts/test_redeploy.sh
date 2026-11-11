@@ -158,6 +158,7 @@ is "apply exits 0" "$rc" 0
 case "$out" in *"$TOKEN"*) bad "the token appeared in output" ;; *) ok "the token stays out of the output" ;; esac
 is "upload route now answers" "$(code /uploads/limits "$TOKEN")" 200
 is "/docs is now off" "$(code /docs)" 404
+case "$out" in *"ok    queue runner enabled is false"*) ok "the verification read the runner flag off /health" ;; *) bad "the verification did not check the runner flag: $out" ;; esac
 is "the new code is on disk" "$(cmp -s "$HERE/app/uploads/pipeline.py" "$T/target/app/uploads/pipeline.py" && echo same)" same
 is "the list from the deploy config is installed" "$(cmp -s "$T/list.txt" "$target_list" && echo same)" same
 case "$out" in *"the deployed tree reads $list_entries exclusion entries"*) ok "the deployed code reads it, checked during the deploy" ;; *) bad "the deploy didn't check the list" ;; esac
@@ -216,6 +217,15 @@ is "the original code is back" "$([ -f "$T/target/app/uploads/pipeline.py" ] && 
 for _ in $(seq 1 30); do [ "$(code /health "$TOKEN")" = 200 ] && break; sleep 1; done
 is "the original service answers" "$(code /health "$TOKEN")" 200
 is "the list goes back to how the backup held it" "$([ -f "$target_list" ] && echo present || echo absent)" "$(tar -tzf "$backup" | grep -q 'config/ingest_exclusions.txt$' && echo present || echo absent)"
+
+echo "-- a deploy that expects the runner on is refused by its own verification --"
+good_main="$(sha "$T/target/app/server/main.py")"
+out="$(EXPECT_QUEUE_RUNNER=true VERIFY_SECONDS=9 "$SCRIPT" --source "$HERE" --target "$T/target" --deploy-config "$T/deploy.config" --apply 2>&1)"; rc=$?
+is "it exits non-zero" "$([ "$rc" != 0 ] && echo nonzero)" nonzero
+case "$out" in *"FAIL  queue runner enabled is true (got false, wanted true)"*"rolling back"*) ok "it names the flag and rolls back" ;; *) bad "runner expectation not enforced: $out" ;; esac
+is "the previous code is back" "$(sha "$T/target/app/server/main.py")" "$good_main"
+for _ in $(seq 1 30); do [ "$(code /health "$TOKEN")" = 200 ] && break; sleep 1; done
+is "and the service answers" "$(code /health "$TOKEN")" 200
 
 echo
 if [ "$fail" = 0 ]; then echo "=== test_redeploy: PASS ==="; else echo "=== test_redeploy: FAIL ==="; tail -5 "$T/server.log"; fi

@@ -17,8 +17,11 @@ vector_store_backend: "stub"      # stub=lexical in-memory; qdrant=live Qdrant (
 
 queue_url: "redis://localhost:6379"
 queue_backend: "memory"           # memory=in-process; redis=live Redis (container up)
-# Explicit recovery consumer; keep false unless preserved queue state was reviewed.
+# Explicit recovery consumer; keep false unless preserved queue state was reviewed. Turning it on takes
+# both keys: the request, and queue_runner_ack: "reviewed" once that review happened. A request without
+# the acknowledgement stays off and is reported on /health (app/orchestrator/runner_policy.py).
 queue_runner_enabled: false
+queue_runner_ack: ""
 queue_runner_poll_s: 0.5
 result_retention_s: 1209600
 # New work is refused while the maintenance flag file exists (scripts/maintenance.py), and right after

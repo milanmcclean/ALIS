@@ -782,9 +782,9 @@ def system_status(_user: dict = Depends(current_user)) -> dict:
     try:
         raw = gateway.health()
     except Exception:  # noqa: BLE001
-        return {"orchestrator": "down", "queue": None, "gate": None}
+        return {"orchestrator": "down", "queue": None, "gate": None, "alerts": None}
     if not isinstance(raw, dict):
-        return {"orchestrator": "unknown", "queue": None, "gate": None}
+        return {"orchestrator": "unknown", "queue": None, "gate": None, "alerts": None}
     queue = raw.get("queue") if isinstance(raw.get("queue"), dict) else {}
     statuses = queue.get("statuses") if isinstance(queue.get("statuses"), dict) else {}
     public_queue = {
@@ -798,7 +798,22 @@ def system_status(_user: dict = Depends(current_user)) -> dict:
         "queue": public_queue or None,
         "pending": pending,
         "gate": _public_gate(raw.get("gate")),
+        "alerts": _public_alerts(raw.get("alerts")),
     }
+
+
+def _public_alerts(alerts: Any) -> Optional[dict]:
+    """Which dependencies the node reports as down, and how long the queue store has been. Failure
+    details, which can name hosts and ports, stay on the node."""
+    if not isinstance(alerts, dict):
+        return None
+    active = [str(a) for a in alerts.get("active") or [] if isinstance(a, str)]
+    redis = alerts.get("redis") if isinstance(alerts.get("redis"), dict) else None
+    queue = None
+    if redis and isinstance(redis.get("state"), str):
+        down_for = redis.get("down_for_s")
+        queue = {"state": redis["state"], "downForS": down_for if isinstance(down_for, (int, float)) else None}
+    return {"active": active, "queue": queue}
 
 
 def _public_gate(gate: Any) -> Optional[dict]:

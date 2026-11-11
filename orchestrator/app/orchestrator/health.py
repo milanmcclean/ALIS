@@ -6,12 +6,15 @@ and can't see them for itself. Those checks are short and cached, so polling hea
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 from typing import Optional
 from urllib.parse import urlparse
 
 import requests
+
+from app.orchestrator.runner_policy import runner_policy
 
 IMAGE_FLAG = "image_refinement_enabled"  # on hold, it isn't a service this deployment uses
 _PROBE_TIMEOUT_S = 2.0
@@ -114,6 +117,17 @@ def _targeted_status(orchestrator):
         return {"error": type(exc).__name__}
 
 
+def _alerts_status(orchestrator):
+    """Dependency outage alerts, when the server wired an alert board (app/orchestrator/alerts.py)."""
+    status = getattr(orchestrator, "alerts_status", None)
+    if status is None:
+        return None
+    try:
+        return status()
+    except Exception as exc:  # noqa: BLE001 — health must remain available whatever the board hits
+        return {"error": type(exc).__name__}
+
+
 def health(orchestrator, *, probe_models: bool = False) -> dict:
     cfg = orchestrator.cfg
     q = orchestrator.queue
@@ -152,9 +166,13 @@ def health(orchestrator, *, probe_models: bool = False) -> dict:
     except Exception as exc:  # noqa: BLE001 — health must remain available during Redis loss
         lease_held = False
         lease_error = f"{type(exc).__name__}: {exc}"
+    policy = runner_policy(cfg, os.environ)
     runner_state = {
-        "enabled": bool(cfg.get("queue_runner_enabled", False) or
-                         __import__("os").environ.get("ALIS_QUEUE_RUNNER_ENABLED") == "1"),
+        # A request without the acknowledgement is refused: enabled stays false and `enforced` says why.
+        "enabled": policy["enabled"],
+        "requested": policy["requested"],
+        "acknowledged": policy["acknowledged"],
+        "enforced": policy["enforced"],
         "running": bool(runner and runner.running),
         "degraded": bool(runner and runner.degraded),
         "consecutive_failures": int(getattr(runner, "consecutive_failures", 0) if runner else 0),
@@ -189,6 +207,8 @@ def health(orchestrator, *, probe_models: bool = False) -> dict:
         "targeted_dispatch": _targeted_status(orchestrator),
         # Whether new work is admitted right now: maintenance flag and bounded startup readiness.
         "gate": _gate_status(orchestrator),
+        # Dependency outages seen by this process: which are active now, and each one's last outage.
+        "alerts": _alerts_status(orchestrator),
         "uploads_pending": getattr(orchestrator, "ingest_depth", lambda: 0)(),
         "last_job": {"job_id": last[0], "status": last[1]} if last else None,
         "failures": orchestrator.failures,

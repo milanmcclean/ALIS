@@ -137,10 +137,13 @@ class TargetedLifecycle:
     """Per-process ownership bookkeeping plus the heartbeat and reconciler threads."""
 
     def __init__(self, queue, *, reconcile_interval_s: float = 1.0,
-                 heartbeat_interval_s: float = 2.0) -> None:
+                 heartbeat_interval_s: float = 2.0,
+                 on_beat: Optional[Callable[[bool, Optional[str]], None]] = None) -> None:
         self.queue = queue
         self.reconcile_interval_s = max(0.1, float(reconcile_interval_s))
         self.heartbeat_interval_s = max(0.1, float(heartbeat_interval_s))
+        # Each heartbeat is also an observation of the queue store; the outage alerts listen here.
+        self.on_beat = on_beat
         self.stopping = threading.Event()
         self._lock = threading.Lock()
         self._inflight: set[str] = set()
@@ -214,6 +217,11 @@ class TargetedLifecycle:
             self.heartbeat_error = None
         except Exception as exc:  # noqa: BLE001 — retried on the next interval
             self.heartbeat_error = f"{type(exc).__name__}: {exc}"
+        if self.on_beat is not None:
+            try:
+                self.on_beat(self.heartbeat_error is None, self.heartbeat_error)
+            except Exception:  # noqa: BLE001 — an observer must never stop the heartbeat
+                pass
 
     def _heartbeat_loop(self) -> None:
         while True:
