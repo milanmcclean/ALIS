@@ -121,7 +121,7 @@ proposed lower vLLM memory setting (G6 in the engineering plan) has no record an
 
 | Gate | Checks | Status |
 |---|---|---|
-| G1 | Qwen3 30B answers one question from the index through the installed orchestrator (general assist in knowledge Q&A mode), with citations | Passed on 2026-11-10 on release `73425a2`. Records below |
+| G1 | Qwen3 30B answers one question from the index through the installed orchestrator (general assist in knowledge Q&A mode), with citations | Passed on 2026-11-10 on release `73425a2`, direct orchestrator path; the front-end BFF path is unverified. Records below |
 | G2 | Qwen3-VL 32B reads one synthetic sheet image through the installed application | Passed on 2026-11-10 on release `3923f1e`, after a first run on `b9d5746` failed on an evaluator defect. Records below |
 | G3 | Nemotron-Parse OCR of a synthetic PDF through the installed upload path | Passed on 2026-11-10 on release `3923f1e` (and on `b9d5746`). Records below |
 | G4 | Embedding a disposable evaluation corpus through the installed ingest path, never the curated collection | Passed on 2026-11-10 on release `3923f1e` (and on `b9d5746`). Records below |
@@ -135,7 +135,7 @@ A gate's record states:
 - the decision (passed, failed or deferred) and its date;
 - the limitations and the remaining work.
 
-### G1, 2026-11-10: passed
+### G1, 2026-11-10: passed (direct orchestrator path)
 
 - Environment: the compute node's installed release `73425a2` (this repository's `57e9d98` carries the identical
   runner); Linux 6.17 on ARM64; Ollama serving `qwen3:30b-a3b-instruct-2507-q8_0` with every layer on the GPU;
@@ -154,9 +154,10 @@ A gate's record states:
 - Production effect: exactly one new job record and its result. Every historical record, every lane and the curated
   collection were unchanged, and the orchestrator did not restart.
 - Decision (2026-11-10): **passed**.
-- Limitations: one question, one run. Memory is sampled once per poll, so the true peak may fall between samples;
-  `nvidia-smi` reports nothing usable on the unified-memory node. The evidence record stays local because it names
-  files in the curated index.
+- Limitations: one question, one run. The question went to the orchestrator directly, with the service token, not
+  through the front-end BFF as a signed-in user would send it; that path is unverified. Memory is sampled once per
+  poll, so the true peak may fall between samples; `nvidia-smi` reports nothing usable on the unified-memory node. The
+  evidence record stays local because it names files in the curated index.
 
 ### G1, 2026-11-09: not qualified, the criterion was invalid
 
