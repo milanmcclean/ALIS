@@ -41,7 +41,7 @@ https://OFFICE_HOST {
 	}
 
 	handle {
-		root * /home/mccleansvc/mcclean-frontend/app-ui/dist
+		root * /path/to/live/frontend/app-ui/dist
 		try_files {path} /index.html
 		file_server
 	}

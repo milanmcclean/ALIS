@@ -1,5 +1,5 @@
 # Durable rsync excludes for Dell apply/dry-run/rollback-of-code.
-# Paths are relative to DEST (/home/mccleansvc/mcclean-frontend).
+# Paths are relative to DEST (the live frontend tree).
 # --delete still applies outside this list so obsolete hashed SPA assets go away.
 app-ui/server/data
 .venv

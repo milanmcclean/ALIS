@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The front-end host tooling carries no site defaults.** `apply-to-existing.sh`, `correct-sqlite-mode.sh` and the acceptance runner take the live tree, database path and owner from their arguments or environment (`DEST`, `DB`, `OWNER`, `ALIS_ACCEPTANCE_DEST`, with `ALIS_ACCEPTANCE_LIVE=1` for the installed-host checks); the examples use placeholders.
 - **Outages are alerted once, and shown.** The orchestrator's heartbeat doubles as its Redis probe: two consecutive failed beats write one `ALERT ... outage began` line to the journal and mark the queue store down on `/health`, the next good beat writes the `ended` line, and nothing is logged per failure. The BFF relays the outage and the UI's status line reads "Compute node degraded". See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#alerts-and-the-queue-runner). Not in the installed release.
 - **The queue runner cannot be turned on by one key.** It starts only when requested and acknowledged (`queue_runner_ack: "reviewed"`); a request alone stays off, is logged once as an `ALERT`, and is reported on `/health`. The redeploy's verification checks the flag against `EXPECT_QUEUE_RUNNER` (default `false`) and rolls back on a mismatch. Not in the installed release.
 - **A runbook.** [docs/RUNBOOK.md](docs/RUNBOOK.md): what to do when new work is refused, during a queue-store outage, for planned maintenance, and to roll back either host or restore the stores.

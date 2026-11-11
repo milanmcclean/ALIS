@@ -55,8 +55,7 @@ Run each gate in its own shell, or unset `DRY_RUN` before apply. A leftover
 
 ```bash
 export PACK=/path/to/alis-dell-frontend-<shortsha>
-export DEST=/home/mccleansvc/mcclean-frontend
-export RUN_USER=mccleansvc
+export DEST=/path/to/live/frontend
 export DRY_RUN=1 APPLY_STOP=0 APPLY_START=0
 sudo -E bash frontend/deploy/dell-stage/apply-to-existing.sh
 ```
@@ -65,7 +64,8 @@ sudo -E bash frontend/deploy/dell-stage/apply-to-existing.sh
 
 ```bash
 CONFIRM=I_HAVE_A_VERIFIED_BACKUP \
-DB=/home/mccleansvc/mcclean-frontend/app-ui/server/data/uiapi.db \
+DB=/path/to/live/frontend/app-ui/server/data/uiapi.db \
+OWNER=<service account that owns the database> \
 sudo -E bash frontend/deploy/dell-stage/correct-sqlite-mode.sh
 ```
 
@@ -75,8 +75,7 @@ sudo -E bash frontend/deploy/dell-stage/correct-sqlite-mode.sh
 
 ```bash
 export PACK=/path/to/alis-dell-frontend-<shortsha>
-export DEST=/home/mccleansvc/mcclean-frontend
-export RUN_USER=mccleansvc
+export DEST=/path/to/live/frontend
 unset DRY_RUN
 export APPLY_START=0 APPLY_STOP=1
 sudo -E bash frontend/deploy/dell-stage/apply-to-existing.sh
@@ -88,7 +87,10 @@ sudo -E bash frontend/deploy/dell-stage/apply-to-existing.sh
 sudo systemctl start mcclean-uiapi.service mcclean-frontend.service
 ```
 
-   Then run `post-install-acceptance.sh` (read-only by default). A unit reports
+   Then run `post-install-acceptance.sh` (read-only by default) with
+   `ALIS_ACCEPTANCE_DEST` set to the live tree and `ALIS_ACCEPTANCE_LIVE=1`, which
+   turns on the checks that only make sense on the installed host (the BFF must
+   reach the compute node). A unit reports
    active before it listens, so a health request sent straight after start can be
    refused. The acceptance run first waits up to `ALIS_ACCEPTANCE_READY_TIMEOUT`
    seconds (default 60) for the origin and BFF to answer, and stops with both
@@ -121,8 +123,8 @@ Unsupported: email, magic-link, or grant tokens. The UI says so.
 
 ```bash
 export PACK=/path/to/alis-dell-frontend-<shortsha>
-export DEST=/home/mccleansvc/mcclean-frontend
-export BACKUP=/home/mccleansvc/mcclean-frontend.prev-TIMESTAMP
+export DEST=/path/to/live/frontend
+export BACKUP=/path/to/live/frontend.prev-TIMESTAMP
 export APPLY_START=0
 sudo -E bash "$PACK/frontend/deploy/dell-stage/rollback.sh"
 ```

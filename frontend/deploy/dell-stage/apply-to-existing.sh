@@ -6,8 +6,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PACK="${PACK:?set PACK to the unpacked alis-dell-frontend-* directory}"
-DEST="${DEST:?set DEST to the live frontend tree, e.g. /home/mccleansvc/mcclean-frontend}"
-RUN_USER="${RUN_USER:-mccleansvc}"
+DEST="${DEST:?set DEST to the live frontend tree}"
 APPLY_START="${APPLY_START:-0}"
 APPLY_STOP="${APPLY_STOP:-0}"
 DRY_RUN="${DRY_RUN:-0}"

@@ -248,7 +248,7 @@ def readonly_suite(http: Http, api: Http, args: argparse.Namespace) -> None:
     orch = (health.get("orchestrator") or {}) if isinstance(health, dict) else {}
     orch_status = orch.get("status") if isinstance(orch, dict) else None
     check("2", "cross-host orchestrator in /api/health", orch_status in {"ok", "down", "unknown"}, str(orch_status))
-    live_dest = bool(dest and str(dest).startswith("/home/mccleansvc"))
+    live_dest = bool(dest) and env("ALIS_ACCEPTANCE_LIVE") == "1"  # set on the installed host; off for isolated runs
     if live_dest:
         check("2", "Spark reachable from Dell BFF", orch_status == "ok", f"orchestrator={orch_status}")
     same_origin, _, proxied = http.json("GET", "/api/health")
@@ -591,7 +591,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mode", default=env("ALIS_ACCEPTANCE_MODE", "readonly"), choices=("readonly", "write", "jobs"))
     parser.add_argument("--origin", default=env("ALIS_ACCEPTANCE_ORIGIN", "http://127.0.0.1:5174"))
     parser.add_argument("--api", default=env("ALIS_ACCEPTANCE_API", "http://127.0.0.1:8250"))
-    parser.add_argument("--dest", default=env("ALIS_ACCEPTANCE_DEST", "/home/mccleansvc/mcclean-frontend"))
+    parser.add_argument("--dest", default=env("ALIS_ACCEPTANCE_DEST"))
     parser.add_argument("--pack", default=env("ALIS_ACCEPTANCE_PACK"))
     parser.add_argument("--ca", default=env("ALIS_ACCEPTANCE_CA"))
     parser.add_argument("--insecure", action="store_true", default=env("ALIS_ACCEPTANCE_TLS_INSECURE") == "1")

@@ -102,8 +102,7 @@ One-apply installation (after backup hashes and authorization).
 Do not apply twice. Do not set APPLY_START=1 to start a tree that is already applied.
 
   export PACK=/path/to/alis-dell-frontend-SHORT
-  export DEST=/home/mccleansvc/mcclean-frontend
-  export RUN_USER=mccleansvc
+  export DEST=/path/to/live/frontend
 
   # Gate 2: read-only plan (allowed while units are active). Use a fresh shell,
   # or unset DRY_RUN before Gate 3.
@@ -135,7 +134,7 @@ Do not rsync a .prev-* tree onto $DEST by hand. That bypasses preserve.excludes
 and can copy uiapi.db.bak into the live tree.
 
   export PACK=/path/to/alis-dell-frontend-SHORT
-  export DEST=/home/mccleansvc/mcclean-frontend
+  export DEST=/path/to/live/frontend
   export BACKUP=$DEST.prev-TIMESTAMP
   export APPLY_START=0
   sudo -E bash "$PACK/frontend/deploy/dell-stage/rollback.sh"

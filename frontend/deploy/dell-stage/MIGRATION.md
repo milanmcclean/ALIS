@@ -2,7 +2,7 @@
 
 Live database before this release:
 
-- Path: `/home/mccleansvc/mcclean-frontend/app-ui/server/data/uiapi.db`
+- Path: `<live frontend tree>/app-ui/server/data/uiapi.db`
 - Size ~312 KB, mode `777`, journal `delete`, `PRAGMA user_version=0`
 - Tables: audit, audit_archives, connector_types, conversations, jobs,
   login_failures, messages, resumable_uploads, review_decisions, roster,
