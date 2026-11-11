@@ -1594,6 +1594,37 @@ def my_connector_delete(connector_id: str, user: dict = Depends(current_user)) -
     return {"deleted": connector_id}
 
 
+@app.post("/api/me/connectors/{connector_id}/test")
+def my_connector_test(connector_id: str, user: dict = Depends(current_user)) -> dict:
+    """Probe a connector's MCP transport: start the configured server, initialize, list tools, close.
+    It never calls a tool and never transmits user data. The launch command is taken from a
+    deployment allowlist keyed by connector TYPE (ALIS_MCP_COMMANDS), never from user input, so this
+    cannot run an arbitrary command. A type that has no server-side transport configured answers
+    honestly rather than pretending to be connected."""
+    conn = next((c for c in store.list_connectors(user["id"]) if c.get("id") == connector_id), None)
+    if not conn:
+        raise HTTPException(404, "Not Found")
+    type_id = conn.get("type_id") or conn.get("type")
+    if type_id not in {t["id"] for t in store.connector_types(approved_only=True)}:
+        raise HTTPException(409, "This connector type isn't approved on this deployment.")
+    try:
+        commands = json.loads(os.getenv("ALIS_MCP_COMMANDS", "{}"))
+    except ValueError:
+        commands = {}
+    command = commands.get(type_id) if isinstance(commands, dict) else None
+    if not (isinstance(command, list) and command and all(isinstance(x, str) for x in command)):
+        store.record_audit(user["username"], "connector.test", target=connector_id, detail=f"{type_id}: no transport configured")
+        return {"ok": False, "status": "no_transport",
+                "detail": "No MCP transport is configured on this host for this connector type. "
+                          "A deployment enables live testing by vetting a launch command in ALIS_MCP_COMMANDS."}
+    from mcp_client import connectivity_test
+    result = connectivity_test(command, timeout=15.0)
+    store.record_audit(user["username"], "connector.test", target=connector_id,
+                       detail=f"{type_id}: {'ok' if result.get('ok') else 'failed'}")
+    # Honest status: only 'connected' when the probe actually initialized.
+    return {"status": "connected" if result.get("ok") else "unreachable", **result}
+
+
 # ── routes: review / sign-off (user|admin; the organization's flagged queue) ─────
 # The decision-of-record for a flagged result. Durable in the BFF (store.review_decisions),
 # NOT on the orchestrator (whose results are ephemeral RAM). Every sign-off is bound to the
