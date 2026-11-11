@@ -258,4 +258,8 @@ Settings come from `config/config.<env>.yaml`, selected by `ALIS_CONFIG`. Tracke
 
 ## License
 
-Proprietary. All rights reserved. See [LICENSE](LICENSE).
+ALIS is source-available, not open source. Milan McClean licenses it under the [PolyForm Strict License 1.0.0](LICENSE) (`PolyForm-Strict-1.0.0`).
+
+In short, with the license text governing: anyone may use ALIS for a noncommercial purpose, such as personal study, research or a hobby project, and charitable, educational, public research, public safety or health, environmental protection and government organizations may use it. The license does not permit changing ALIS, building new works from it, distributing it, or commercial use. Other uses need a separate license from the copyright holder; these terms don't limit licenses granted that way.
+
+Third-party software keeps its own license, and the PolyForm terms don't apply to it. [NOTICE](NOTICE) names what ALIS depends on or fetches separately. The SPDX License List doesn't include PolyForm Strict, so package metadata declares it as `LicenseRef-PolyForm-Strict-1.0.0`.

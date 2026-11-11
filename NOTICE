@@ -1,8 +1,13 @@
 ALIS
 Copyright 2026 Milan McClean
 
-ALIS depends on third-party software under its own licenses, resolved at build time through uv.lock and
-package-lock.json. No third-party binaries or model weights are included in this repository.
+Milan McClean licenses ALIS under the PolyForm Strict License 1.0.0, in LICENSE. Those terms cover the code
+and assets in this repository. They do not apply to third-party software, which stays under its own license.
 
-Fetched or installed separately: the ODA File Converter (Open Design Alliance), model weights (see
-orchestrator/compute/models.yaml), and FLUX.1 weights, which require a commercial license for business use.
+ALIS depends on third-party software under its own licenses, resolved at build time through uv.lock and
+package-lock.json. No third-party binaries or model weights are included in this repository. PyMuPDF, which
+ALIS uses to read PDFs, is available under the GNU AGPL 3.0 or a commercial license from Artifex.
+
+Fetched or installed separately, under their own licenses: the services ALIS runs alongside, the ODA File
+Converter (Open Design Alliance), model weights (see orchestrator/compute/models.yaml), and FLUX.1 weights,
+which require a commercial license for business use.

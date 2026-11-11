@@ -3,6 +3,7 @@ name = "alis-shell"
 version = "0.1.0"
 description = "ALIS — thin native desktop shell that loads the served front-end UI from a configurable target."
 authors = ["ALIS"]
+license = "LicenseRef-PolyForm-Strict-1.0.0"
 edition = "2021"
 
 # The native shell is deliberately tiny: it resolves a connection target and opens a

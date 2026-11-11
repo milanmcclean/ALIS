@@ -3,6 +3,7 @@ name = "alis-frontend"
 version = "0.1.0"
 description = "ALIS front-end BFF and gateway"
 readme = "README.md"
+license = "LicenseRef-PolyForm-Strict-1.0.0"
 requires-python = ">=3.12"
 dependencies = [
     "bcrypt>=5.0.0",

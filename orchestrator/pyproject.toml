@@ -3,6 +3,7 @@ name = "alis-orchestrator"
 version = "0.1.0"
 description = "ALIS compute-node orchestrator, parser, agents, and retrieval"
 readme = "README.md"
+license = "LicenseRef-PolyForm-Strict-1.0.0"
 requires-python = ">=3.12"
 dependencies = [
     "bcrypt>=5.0.0",
