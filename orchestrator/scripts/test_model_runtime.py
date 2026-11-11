@@ -127,10 +127,14 @@ FLAGS.update(break_ps_on_unload=False, ps_broken=False)
 check("unload leaves the model installed (weights kept)",
       any(m["name"] == "good:1b" for m in models.inventory(CFG, memory=BIG)["models"]))
 
-# ---- HTTP router (real memory; good:1b fits any dev host, big:70b does not) ----
+# ---- HTTP router ----
+# The router calls the runtime functions with their default memory reader. Give those defaults the same fixed
+# figure as above, so whether good:1b fits doesn't depend on how much memory the test host happens to have.
 from fastapi import FastAPI  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 
+for fn in (models.inventory, models.require_fits, models.load, models.unload):
+    fn.__defaults__ = (BIG,)
 RESIDENT.clear()
 app = FastAPI()
 app.include_router(make_models_router(CFG))
