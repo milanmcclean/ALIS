@@ -114,6 +114,30 @@ built here isn't byte-identical to an installed one.
 Everything changed here beyond the installed releases is in tooling, tests, CI and documentation. None of it changes
 application behaviour, and none of it is installed.
 
+## Restore drill
+
+### 2026-11-11: local restore from the pre-G5 copies, passed
+
+- Scope: a disposable environment on a workstation, bound to loopback only; nothing contacted production. Inputs: the
+  Redis dump and append-only files, the Qdrant storage and the front-end database with its write-ahead log, all copied
+  from the hosts before G5 on 2026-11-10 and verified by hash; the `3923f1e` source package; the compute node's current
+  rollback archive and its unit file, fetched read-only; a placeholder service token. The real secrets file was not
+  fetched or read.
+- Versions: Redis 7.4.9 and Qdrant 1.13.6, the production versions; Python 3.12 from the project's lockfiles.
+- Observed: Redis loaded the append-only files: 265 job records (168 completed, 97 needing review), the two historical
+  lanes at 231 and 7 entries, no claims and an empty dispatch registry, as production reported before the backup. Qdrant
+  served all six collections with their point counts (the curated collection at 2169 points, 768-dimensional cosine) and
+  answered a search. The front-end database passed an integrity check with 18 tables at their expected row counts and no
+  foreign-key violations. The source tree rebuilt from the release package plus the overlay files in the rollback archive
+  hashed identically to the installed tree in every directory and file. The orchestrator started from that tree against
+  the restored stores: health refused an unauthenticated request, reported the queue as production did, wrote exactly
+  one key (its heartbeat) and ran no job; two restored results were readable through the API and an unknown id was
+  refused. The front-end BFF started on the restored database and reached the orchestrator.
+- Not covered: models and OCR were absent from the workstation, so health reported them down; the Qdrant collections
+  reported a pending-optimization status after loading rather than green; the Python environments were rebuilt from the
+  lockfiles, not restored; the encrypted backup set was not decrypted or tested, and this drill does not replace that.
+- Decision (2026-11-11): **passed**, as a local drill from unencrypted copies.
+
 ## Hardware and model gates (G1–G5)
 
 G1–G5 have passed on the installed releases, each once. A gate is open until an accepted record is added here; the
