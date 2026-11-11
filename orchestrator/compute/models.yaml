@@ -77,12 +77,13 @@ models:
     description: "Primary reasoning / drafting / document markup / agent workhorse."
     hf_repo: "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4"
     approx_size: "120B total, ~12B active/token (MoE), NVFP4"
-    approx_vram_gb: "60-70 (VERIFY)"
+    approx_vram_gb: "75 (measured at load, G5 and G6)"
     quantization: "NVFP4 (Blackwell-native)"
-    # 0.55 leaves approximately 55 GiB of the measured 121.7 GiB unified pool for
-    # Ollama's one resident model, Parse, embeddings, the OS, and runtime overhead.
-    # This is a qualification starting point, not a claim that the model will fit.
-    gpu_memory_utilization: 0.55
+    # 0.75 of the measured 121.7 GiB unified pool is the setting G5 passed at: the weights take 75.0 GiB
+    # and 12.9 GiB of KV cache remained. 0.55 was proposed to leave room for Ollama's resident model, Parse
+    # and embeddings, and was measured on 2026-11-11 (G6): it is less than the weights alone, and vLLM
+    # refused to start. Coexistence at 0.75 is not measured. VALIDATION.md has both records.
+    gpu_memory_utilization: 0.75
     serving: { engine: "vllm", bringup: "vllm", production: "vllm", port: 8000 }
     context_length: 131072                        # VERIFY from model config at deploy
     reasoning: true

@@ -10,7 +10,7 @@ the repository.
 | Installed | Yes, release `3923f1e` | Yes, the release package for `db23ad0` |
 | Health verified | Yes, at installation | Yes, at installation, and again each time the compute release changed |
 | Automated tests | `./build.sh --qualify` passes in CI | The same run |
-| Hardware and model qualified | **G1–G5 passed** on 2026-11-10, G1 on release `73425a2` and G2–G5 on release `3923f1e`, each once, on synthetic inputs. The proposed lower vLLM memory setting (G6) is not measured | The Windows shell is not qualified |
+| Hardware and model qualified | **G1–G5 passed** on 2026-11-10, G1 on release `73425a2` and G2–G5 on release `3923f1e`, each once, on synthetic inputs. The lower vLLM memory setting once proposed was measured on 2026-11-11 (G6) and is unsupported; 0.75 stays the only setting that serves | The Windows shell is not qualified |
 | Production-ready | **Not claimed.** The gates show each model and path works once on the node; the limits in the [README](README.md#known-limitations) still apply | The same |
 | Public-facing ready | **No** | **No** |
 
@@ -36,7 +36,7 @@ that runner's G2 evaluator. Neither changes a runtime file. Both installations f
 
 No job was submitted to the production orchestrator by these installations or by the gates that followed: G2–G4 run
 through isolated instances of the installed application against a disposable vector store, and G5 in a container of
-its own. The gate records are [below](#hardware-and-model-gates-g1g5).
+its own. The gate records are [below](#hardware-and-model-gates-g1g6).
 
 **Compute node, release `73425a2`, installed and accepted on 2026-11-10 and since replaced.** It replaced `3457c5b` and
 adds only the G1 gate runner and its test; no runtime file changed.
@@ -156,7 +156,7 @@ application behaviour, and none of it is installed.
   hosts; the web search route fails with a server error on the front-end.
 - Conclusion (2026-11-11): the HTTPS terminator is the item that gates wider staff access. The rest are open hardening items.
 
-## Hardware and model gates (G1–G5)
+## Hardware and model gates (G1–G6)
 
 G1–G5 have passed on the installed releases, each once. A gate is open until an accepted record is added here; the
 proposed lower vLLM memory setting (G6 in the engineering plan) has no record and stays unmeasured.
@@ -305,9 +305,43 @@ A gate's record states:
   removed, nothing was left listening on port 8000, and the node's containers were as before.
 - Production effect: none. The orchestrator did not restart; no record, lane or collection changed.
 - Decision (2026-11-10): **passed**.
-- Limitations: one question, one run, at the historical utilization only; the lower setting proposed in the engineering
-  plan was not measured. The model is not part of the installed application's routing. Loading takes about twelve
-  minutes from the node's disk.
+- Limitations: one question, one run, at utilization 0.75 only; the lower setting proposed in the engineering plan was
+  measured separately the next day ([G6](#g6-2026-11-11-measured-unsupported)). The model is not part of the installed
+  application's routing. Loading takes about twelve minutes from the node's disk.
+
+### G6, 2026-11-11: measured, unsupported
+
+- Question: whether the Nemotron 120B NVFP4 model serves on vLLM at `--gpu-memory-utilization 0.55`, the setting the
+  model manifest proposed as a qualification starting point, beside the node's other services; and, if it does, what
+  memory, residency, latency and rollback look like. The supported 0.75 configuration was not touched.
+- Environment: the installed release `3923f1e`; the same local image (`vllm/vllm-openai:v0.20.0`) and weights as G5;
+  Ollama empty before the run; the orchestrator, OCR and Ollama units up with no job in flight; 115.5 GiB of the node's
+  121.7 GiB available.
+- Procedure: a standalone measurement runner that reuses the G5 container command with exactly one argument changed
+  (`0.75` to `0.55`, confirmed by diffing the two argument lists), the host port bound to loopback, and the G5 refusals
+  plus three more: a claim or execution key in the queue, an orchestrator that does not refuse an unauthenticated
+  request, and a utilization equal to the supported one. It sampled memory every two seconds and, every ten, the queue
+  keys, the three units' process ids and restart counts, and the resident Ollama models, and would have stopped on less
+  than 6 GiB available, any queue activity, any unit restart, or a model loading that it had not loaded. Had the model
+  served, it would have sent one completion and then loaded the everyday model beside it to measure coexistence. It
+  always stops and removes the container. The runner was proven against fakes first, including every refusal and stop
+  condition.
+- Observed: vLLM loaded the weights (75.0 GiB, 571 s) and refused to start: `Available KV cache memory: -11.85 GiB`,
+  then `ValueError: No available memory for the cache blocks`. The container exited after 675 s without serving a model
+  list or a completion. The arithmetic agrees: 0.55 of 121.7 GiB is 66.9 GiB, less than the weights alone, where 0.75
+  (91.3 GiB) left 12.9 GiB of KV cache at G5. Memory: a minimum of 27.3 GiB available during loading over 328 samples,
+  115.6 GiB after teardown. No queue key appeared, no unit restarted, Ollama stayed empty, the Redis key count was
+  unchanged, and the orchestrator answered 401 throughout. The container was stopped and removed and nothing was left on
+  the port. The runner's own rollback summary nevertheless read `clean: false`: its container-gone check compared the
+  inspect error case-sensitively ("No such" against docker's "no such object"). Its teardown record and an independent
+  check of the node after the run both show the container gone; the tooling defect is recorded and does not change the
+  result.
+- Production effect: none. No service restarted, no record, lane or collection changed, and the node's memory returned
+  to where it was.
+- Decision (2026-11-11): **unsupported**. 0.55 cannot hold the model's weights, so it is withdrawn from the manifest and
+  the serving generator's check; 0.75, the setting G5 passed at, stays the supported configuration. Coexistence with the
+  everyday model, latency and KV-cache behaviour at 0.55 could not be measured because nothing served.
+- Limitations: one run. Settings between 0.55 and 0.75 were not tried, and coexistence at 0.75 is still unmeasured.
 
 The Windows shell has its own procedure, which has not been run:
 [HARDWARE_ACCEPTANCE.md](frontend/app-ui/src-tauri/HARDWARE_ACCEPTANCE.md) and

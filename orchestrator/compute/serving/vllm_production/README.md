@@ -18,12 +18,13 @@ cd ~/alis-orchestrator
 - **Reasoning (heavy):** `--reasoning-parser qwen3`; may YaRN-extend `--max-model-len` to 262144.
 - **Quantization:** NVFP4 preferred on Blackwell (`--quantization modelopt` for ModelOpt NVFP4
   checkpoints); FP8 fallback (`--quantization fp8`) when only an FP8 checkpoint is present.
-- **Unified-memory budget:** the Nemotron primary is rendered with `--gpu-memory-utilization 0.55`.
-  On the measured 121.7 GiB GB10 pool this leaves roughly 55 GiB for one Ollama model, Parse,
-  embeddings, the OS, and runtime overhead. This is deliberately a qualification starting point;
-  record actual vLLM allocation, KV-cache headroom, OCR coexistence, and failure behavior before
-  enabling the heavy tier. Other manifest entries use their own `gpu_memory_utilization` value or
-  the generator default.
+- **Unified-memory budget:** the Nemotron primary is rendered with `--gpu-memory-utilization 0.75`,
+  the setting G5 passed at: on the measured 121.7 GiB GB10 pool the weights take 75.0 GiB and
+  12.9 GiB of KV cache remained. The 0.55 once proposed here, to leave room for one Ollama model,
+  Parse and embeddings, was measured on 2026-11-11 and does not hold the weights: vLLM refused to
+  start (G6 in VALIDATION.md). Coexistence with the everyday model at 0.75 is not measured; record
+  it, with OCR coexistence and failure behavior, before enabling the heavy tier. Other manifest
+  entries use their own `gpu_memory_utilization` value or the generator default.
 
 ## Run a served model
 ```bash

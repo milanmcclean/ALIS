@@ -108,8 +108,8 @@ def check_serve_commands() -> bool:
         if f"vLLM>={VLLM_MIN_VERSION}" not in cmd:
             print(f"  FAIL: {key} header missing vLLM>={VLLM_MIN_VERSION} requirement")
             ok = False
-        if key == "primary" and "--gpu-memory-utilization 0.55" not in cmd:
-            print("  FAIL: primary does not use the conservative 0.55 unified-memory budget")
+        if key == "primary" and "--gpu-memory-utilization 0.75" not in cmd:
+            print("  FAIL: primary does not use the measured 0.75 unified-memory budget (G5 passed at it; G6 showed 0.55 cannot hold the weights)")
             ok = False
     if ok:
         print(f"  PASS: {len(cmds)} commands rendered; vision/reasoning/version flags all present")

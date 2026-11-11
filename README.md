@@ -189,7 +189,7 @@ Every extracted or retrieved value is a `ProvenancedValue`: the value plus metho
 | Web-search airlock | Pipeline tested. **Not offered in the app:** its route returns canned placeholder text, so the UI doesn't show it |
 | Output quality | **Not yet judged by a domain reviewer** on the current model tier |
 | Job queue, cancel, crash recovery | HTTP jobs have one owner each, are reconciled, and are never re-run automatically ([job lifecycle](docs/ARCHITECTURE.md#job-lifecycle)). Tested with real processes, killed workers, Redis stalls and concurrent submissions. The queue runner's claim-generation fencing is tested separately: the previous live-claim stall duplicate (LEASE-1), upload-strand, and claim-strand cases pass. The runner remains off, as installed. All of this ran on disposable Redis; production jobs are not part of the installation evidence |
-| Hardware/model gates G1–G5 | **All five passed** on 2026-11-10, each once, on synthetic inputs ([VALIDATION.md](VALIDATION.md)): G1 a Qwen3 30B answer grounded in the index, with citations; G2 a Qwen3-VL read of a synthetic title block; G3 Nemotron-Parse OCR of a synthetic PDF through the upload path; G4 embedding a disposable corpus and searching it; G5 Nemotron 120B started on vLLM at the documented memory setting and answered once. Chat models are not implied resident; vLLM is not part of the installed application's routing, and the lower memory setting proposed for it is not measured |
+| Hardware/model gates G1–G5 | **All five passed** on 2026-11-10, each once, on synthetic inputs ([VALIDATION.md](VALIDATION.md)): G1 a Qwen3 30B answer grounded in the index, with citations; G2 a Qwen3-VL read of a synthetic title block; G3 Nemotron-Parse OCR of a synthetic PDF through the upload path; G4 embedding a disposable corpus and searching it; G5 Nemotron 120B started on vLLM at the documented memory setting and answered once. Chat models are not implied resident; vLLM is not part of the installed application's routing, and the lower memory setting once proposed for it was measured on 2026-11-11 and refused by vLLM, so 0.75 stays the only supported setting (G6) |
 
 ## Build
 
@@ -228,7 +228,7 @@ Settings come from `config/config.<env>.yaml`, selected by `ALIS_CONFIG`. Tracke
 | [SECURITY.md](SECURITY.md) | Trust boundaries and hardening |
 | [INSTALLATION.md](INSTALLATION.md) | Installing, in order, with the firewall and privilege hardening |
 | [COMPATIBILITY.md](COMPATIBILITY.md) | The versions this has run on, and what hasn't been tried |
-| [VALIDATION.md](VALIDATION.md) | What the production installation verified, how this source relates to it, and the G1–G5 records |
+| [VALIDATION.md](VALIDATION.md) | What the production installation verified, how this source relates to it, and the G1–G6 records |
 | [docs/ADD-A-BACKEND.md](docs/ADD-A-BACKEND.md), [docs/SERVICE-AUTH.md](docs/SERVICE-AUTH.md), [docs/AUTH.md](docs/AUTH.md), [docs/ADMIN.md](docs/ADMIN.md), [docs/READ-ONLY-SOURCE.md](docs/READ-ONLY-SOURCE.md), [docs/WEB-SEARCH-SECURITY.md](docs/WEB-SEARCH-SECURITY.md), [docs/WSL2-LAN-ACCESS.md](docs/WSL2-LAN-ACCESS.md) | Focused references |
 
 ## Known limitations
