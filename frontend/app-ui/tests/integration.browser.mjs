@@ -347,9 +347,11 @@ try {
   out.concurrentJobsRecovered = true
 
   await reloadPending(ann, /HOLD one/)
-  // The progress panel fills from its own request after the page shows the job; wait for it, not for the instant.
-  await ann.getByTestId('task-progress').waitFor({ timeout: 15000 }).catch(() => {})
-  out.workerRecoveryReload = await ann.getByTestId('task-progress').count() > 0
+  // After the reload the progress panel fills from its own status poll, which lands after the page
+  // first shows the recovered job. Wait for the held job's own progress text to render — an
+  // observable state that proves the poll arrived and was applied — rather than assuming it has.
+  await ann.getByTestId('task-progress').getByText('Answer from the uploaded set').waitFor({ timeout: 20000 })
+  out.workerRecoveryReload = /Answer from the uploaded set/.test(await ann.getByTestId('task-progress').innerText())
 
   await sendText(ann, 'RACE_FINISH now')
   await ann.waitForSelector('[data-testid=job-cancel]', { timeout: 8000 })
