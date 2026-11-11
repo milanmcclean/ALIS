@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import sqlite3
 import ssl
 import stat
 import subprocess
@@ -28,6 +29,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -162,27 +164,32 @@ CORE_TABLES = (
 )
 
 
+def _sqlite_readonly(db: Path) -> sqlite3.Connection:
+    # The standard library's sqlite3 module, so the probe runs on a host without the sqlite3
+    # command-line tool. Read-only: a missing database is an error, nothing is created.
+    if db.is_file() and not os.access(db, os.R_OK):
+        raise PermissionError(str(db))
+    return sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+
+
 def sqlite_tables(db: Path) -> list[str]:
-    probed = subprocess.run(
-        ["sqlite3", str(db), "SELECT name FROM sqlite_master WHERE type='table' ORDER BY 1;"],
-        capture_output=True, text=True,
-    )
-    if probed.returncode != 0:
+    try:
+        with closing(_sqlite_readonly(db)) as conn:
+            rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY 1").fetchall()
+    except sqlite3.Error:
         return []
-    return [line.strip() for line in probed.stdout.splitlines() if line.strip()]
+    return [str(row[0]) for row in rows]
 
 
 def sqlite_count(db: Path, table: str) -> int | None:
-    probed = subprocess.run(
-        ["sqlite3", str(db), f"SELECT COUNT(*) FROM {table};"],
-        capture_output=True, text=True,
-    )
-    if probed.returncode != 0:
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table):
         return None
     try:
-        return int(probed.stdout.strip())
-    except ValueError:
+        with closing(_sqlite_readonly(db)) as conn:
+            row = conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()
+    except sqlite3.Error:
         return None
+    return int(row[0]) if row else None
 
 
 def wait_ready(http: Http, api: Http, timeout_s: float, interval_s: float = 1.0) -> bool:
@@ -284,8 +291,11 @@ def readonly_suite(http: Http, api: Http, args: argparse.Namespace) -> None:
         dist_html = dest / "app-ui/dist/index.html"
         if dist_html.is_file():
             check("2", "installed dist matches served index", sha256_bytes(dist_html.read_bytes()) == SPA["/"])
-        drop_in = HERE / "overlay/mcclean-uiapi.drop-in.conf"
-        check("2", "mcclean drop-ins in package", drop_in.is_file())
+        # The named pack when there is one, so a runner copied next to a private identity record
+        # still checks the package it was given rather than its own directory.
+        tooling = pack / "frontend/deploy/dell-stage" if pack else HERE
+        drop_in = tooling / "overlay/mcclean-uiapi.drop-in.conf"
+        check("2", "mcclean drop-ins in package", drop_in.is_file(), str(drop_in))
     else:
         skip("2", "installed BFF tree", "DEST missing or unreadable (expected on Dell)")
 

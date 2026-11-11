@@ -106,6 +106,7 @@ run frontend/app-ui/server test_search_scopes env PYTHONPATH=.:../.. ALIS_ORCH_T
   run frontend/deploy/dell-stage test_dell_stage env PYTHONPATH="$ROOT/frontend:$ROOT/frontend/app-ui/server" ALIS_ORCH_TOKEN=test-only-token \
     uv run --project "$ROOT/frontend" python test_dell_stage.py
 run frontend/deploy/dell-stage test_acceptance_readiness uv run --project "$ROOT/frontend" python test_acceptance_readiness.py
+run frontend/deploy/dell-stage test_acceptance_sqlite_probe uv run --project "$ROOT/frontend" python test_acceptance_sqlite_probe.py
 UI_TESTS=(tests/uploads.test.ts)
 [ -f "$ROOT/frontend/app-ui/tests/connectors.test.ts" ] && UI_TESTS+=(tests/connectors.test.ts)
 [ -f "$ROOT/frontend/app-ui/tests/auth.test.ts" ] && UI_TESTS+=(tests/auth.test.ts)
