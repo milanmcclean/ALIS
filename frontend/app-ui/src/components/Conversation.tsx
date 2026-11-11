@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useChat } from '../state/chat'
 import { Message } from './Message'
+import { ArchBackground } from './ArchBackground'
 import { UploadCard } from './UploadCard'
 import { CapabilityHome, ChecklistEntry, PlanReviewEntry } from './CapabilityHome'
 import { CHECKLIST_MODE, PLAN_REVIEW_MODE } from '../lib/checklists'
@@ -36,8 +37,9 @@ export function Conversation() {
   const visible = hidden > 0 ? messages.slice(hidden) : messages
 
   return (
-    <div className="flex-1 overflow-y-auto">
-      <div className="max-w-reading mx-auto px-8 py-12 flex flex-col gap-10">
+    <div className="relative flex-1 overflow-y-auto">
+      <ArchBackground />
+      <div className="relative z-10 max-w-reading mx-auto px-8 py-12 flex flex-col gap-10">
         {hidden > 0 && (
           <button
             type="button"

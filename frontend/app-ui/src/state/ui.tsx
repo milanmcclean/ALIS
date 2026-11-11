@@ -31,9 +31,11 @@ interface UiCtx {
   removedScopes: string[]
   removeScope: (id: string) => void
   resetScopes: () => void
-  // session-level: landing suggestion cards the user dismissed (×)
+  // server-backed per-user: landing suggestion cards the user dismissed (×), kept across reload and
+  // login and isolated per account; versioned ids let a genuinely revised suggestion reappear
   hiddenSuggestions: string[]
   hideSuggestion: (id: string) => void
+  resetSuggestions: () => void
 }
 
 const Ctx = createContext<UiCtx | null>(null)
@@ -50,7 +52,11 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [hiddenSuggestions, setHiddenSuggestions] = useState<string[]>([])
 
   useEffect(() => {
-    api.settings().then((r) => setCollapsed(r.settings.sidebar_collapsed === true)).catch(() => {})
+    api.settings().then((r) => {
+      setCollapsed(r.settings.sidebar_collapsed === true)
+      const dismissed = r.settings.dismissed_suggestions
+      if (Array.isArray(dismissed)) setHiddenSuggestions(dismissed.filter((x): x is string => typeof x === 'string'))
+    }).catch(() => {})
     const query = window.matchMedia?.(NARROW)
     if (!query) return
     const change = () => { setNarrow(query.matches); setOverlayOpen(false) }
@@ -77,7 +83,16 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const closeProfile = useCallback(() => setProfileOpen(false), [])
   const removeScope = useCallback((id: string) => setRemovedScopes((s) => (s.includes(id) ? s : [...s, id])), [])
   const resetScopes = useCallback(() => setRemovedScopes([]), [])
-  const hideSuggestion = useCallback((id: string) => setHiddenSuggestions((s) => (s.includes(id) ? s : [...s, id])), [])
+  const hideSuggestion = useCallback((id: string) => setHiddenSuggestions((s) => {
+    if (s.includes(id)) return s
+    const next = [...s, id]
+    api.setSetting('dismissed_suggestions', next).catch(() => {})  // server-backed, per-user; survives reload/login
+    return next
+  }), [])
+  const resetSuggestions = useCallback(() => {
+    setHiddenSuggestions([])
+    api.setSetting('dismissed_suggestions', []).catch(() => {})
+  }, [])
 
   // ⌘K / Ctrl-K opens the find-your-work search modal
   useEffect(() => {
@@ -102,7 +117,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
         reviewOpen, openReview, closeReview,
         profileOpen, openProfile, closeProfile,
         removedScopes, removeScope, resetScopes,
-        hiddenSuggestions, hideSuggestion,
+        hiddenSuggestions, hideSuggestion, resetSuggestions,
       }}
     >
       {children}

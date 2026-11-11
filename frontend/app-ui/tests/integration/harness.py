@@ -320,6 +320,24 @@ uploads.node_models = lambda _url: {
                    "installed": True, "available": True, "resident": False, "state": "available"},
     },
 }
+# A browser suite can ask for one model to appear loaded, to exercise the "Loaded now" UI state.
+# Integration runs never set this env var, so their idle-state assertions are unaffected.
+if os.environ.get("ALIS_HARNESS_LOADED_MODEL"):
+    _loaded_base = uploads.node_models
+    _loaded_name = os.environ["ALIS_HARNESS_LOADED_MODEL"]
+
+    def _loaded_models(_url, _base=_loaded_base, _name=_loaded_name):
+        d = _base(_url)
+        for m in d["models"]:
+            if m["name"] == _name:
+                m["loaded"] = True
+                m["last_load_seconds"] = 7
+        d["routing"]["everyday"]["resident"] = True
+        d["routing"]["everyday"]["state"] = "resident"
+        return d
+
+    uploads.node_models = _loaded_models
+
 uploads.node_load_model = lambda _url, name: {"seconds": 0.1, "already_loaded": True, "model": name}
 uploads.resumable_begin = _begin
 uploads.resumable_chunk = _chunk

@@ -97,6 +97,8 @@ run frontend/app-ui/server test_mcp_security env PYTHONPATH=.:../.. ALIS_ORCH_TO
   uv run --project "$ROOT/frontend" python test_mcp_security.py
 run frontend/app-ui/server test_ai_providers env PYTHONPATH=.:../.. ALIS_ORCH_TOKEN=test-only-token \
   uv run --project "$ROOT/frontend" python test_ai_providers.py
+run frontend/app-ui/server test_bff_settings_and_probes env PYTHONPATH=.:../.. ALIS_ORCH_TOKEN=test-only-token \
+  uv run --project "$ROOT/frontend" python test_bff_settings_and_probes.py
 [ -f "$ROOT/frontend/app-ui/server/test_job_failure.py" ] && \
   run frontend/app-ui/server test_job_failure env PYTHONPATH=.:../.. ALIS_ORCH_TOKEN=test-only-token \
     uv run --project "$ROOT/frontend" python test_job_failure.py
@@ -133,6 +135,8 @@ run frontend/app-ui ui_client_wiring node --test "${UI_TESTS[@]}"
 run frontend/app-ui main_bundle_has_no_console sh -c '! grep -rqiE "api/admin|AdminConsole|adminsvc|/console.js" dist'
 [ -f "$ROOT/frontend/app-ui/tests/integration.browser.mjs" ] && \
   run frontend/app-ui integration_browser npm run test:integration
+run frontend/app-ui composer_browser npm run test:composer-ui
+run frontend/app-ui surfaces_browser npm run test:surfaces-ui
 
 if [ "$LIVE" = 1 ]; then
   echo "== live (owner-gated; refuses production Redis db heuristics)"

@@ -26,12 +26,14 @@ function firstName(user: { display_name?: string; username?: string } | null): s
   return name.split(' ')[0] || 'there'
 }
 
-// Four user-relevant starter prompts (suggestions, not the 6 capabilities).
+// Four user-relevant starter prompts (suggestions, not the 6 capabilities). The id carries a version
+// suffix: a dismissal is stored by this exact id, so bumping the suffix when a suggestion is revised
+// makes the new one reappear while leaving unrelated dismissals untouched.
 const SUGGESTIONS: { id: string; title: string; prompt: string; opens?: string }[] = [
-  { id: 'checklist', title: 'Check against a checklist', opens: 'checklist_draft', prompt: '' },
-  { id: 'extract', title: 'Extract from a document set', opens: 'document_read', prompt: '' },
-  { id: 'knowledge', title: 'Ask the private corpus', prompt: 'What does the corpus say about revision control? Cite the sources.' },
-  { id: 'plan', title: 'Review a plan', opens: 'plan_review', prompt: '' },
+  { id: 'checklist.v1', title: 'Check against a checklist', opens: 'checklist_draft', prompt: '' },
+  { id: 'extract.v1', title: 'Extract from a document set', opens: 'document_read', prompt: '' },
+  { id: 'knowledge.v1', title: 'Ask the private corpus', prompt: 'What does the corpus say about revision control? Cite the sources.' },
+  { id: 'plan.v1', title: 'Review a plan', opens: 'plan_review', prompt: '' },
 ]
 
 export function Landing() {

@@ -39,6 +39,19 @@ function adminUser() {
   return { id: 'ops-id', username: 'ops', display_name: 'ops', role: 'admin', console: '/api/admin/ui/console.js' }
 }
 
+// The console shows PLATFORM roles only. Admin → Administrator, members → Member.
+const users = [
+  { id: 'u-ops', username: 'ops', email: 'ops@example.com', display_name: 'Dana', role: 'admin', disabled: 0, last_login: 1 },
+  { id: 'u-ann', username: 'ann', email: 'ann@example.com', display_name: 'Ann', role: 'member', disabled: 0, last_login: null },
+  { id: 'u-ben', username: 'ben', email: 'ben@example.com', display_name: 'Ben', role: 'member', disabled: 0, last_login: null },
+]
+// A roster entry carrying a stray firm title in its role field must still register as a platform Member,
+// never as an invented "Architect" role.
+const roster = [
+  { email: 'newhire@example.com', display_name: 'New Hire', role: 'architect', registered: 0 },
+  { email: 'pm@example.com', display_name: 'PM', role: 'member', registered: 1 },
+]
+
 async function mock(page, { token, user, member = false } = {}) {
   await page.route('**/api/**', async (route) => {
     const req = route.request()
@@ -59,8 +72,8 @@ async function mock(page, { token, user, member = false } = {}) {
       if (path === '/api/admin/ui/console.js') {
         return route.fulfill({ status: 200, contentType: 'text/javascript', body: consoleJs, headers: { 'Cache-Control': 'no-store' } })
       }
-      if (path === '/api/admin/users') return json(route, 200, { users: [] })
-      if (path === '/api/admin/roster') return json(route, 200, { roster: [] })
+      if (path === '/api/admin/users') return json(route, 200, { users })
+      if (path === '/api/admin/roster') return json(route, 200, { roster })
       if (path.startsWith('/api/admin/account-requests/') && path.endsWith('/resolve') && method === 'POST') {
         const body = req.postDataJSON()
         const id = path.split('/')[4]
@@ -109,6 +122,22 @@ try {
   await ops.getByTestId('account-request-approve-req-1').click()
   await ops.waitForFunction(() => /Approved Name for ann/i.test(document.body.innerText))
   out.adminCanApproveRequest = true
+
+  // Platform roles only: admin → Administrator, members → Member, and a stray firm title in a
+  // roster entry registers as Member. "Architect" is never shown as a platform role anywhere.
+  await ops.getByTestId('user-role-ops').waitFor()
+  out.adminRoleIsAdministrator = (await ops.getByTestId('user-role-ops').innerText()).trim() === 'Administrator'
+  out.memberRoleIsMember = (await ops.getByTestId('user-role-ann').innerText()).trim() === 'Member'
+    && (await ops.getByTestId('user-role-ben').innerText()).trim() === 'Member'
+  out.noArchitectRoleBadge = ![
+    await ops.getByTestId('user-role-ops').innerText(),
+    await ops.getByTestId('user-role-ann').innerText(),
+    await ops.getByTestId('user-role-ben').innerText(),
+    await ops.getByTestId('roster-role-newhire@example.com').innerText(),
+    await ops.getByTestId('roster-role-pm@example.com').innerText(),
+  ].some((t) => /architect/i.test(t))
+  out.rosterStrayTitleShownAsMember = (await ops.getByTestId('roster-role-newhire@example.com').innerText()).trim() === 'Member'
+
   await ops.waitForSelector('[data-testid=admin-tab-connectors]')
   await ops.locator('[data-testid=admin-tab-connectors]').click()
   await ops.waitForSelector('[data-testid=admin-connector-c-ann]')
@@ -153,6 +182,10 @@ console.log(JSON.stringify(out, null, 2))
 assert.equal(out.adminSeesNameRequest, true)
 assert.equal(out.adminRecoveryHasNoPassword, true)
 assert.equal(out.adminCanApproveRequest, true)
+assert.equal(out.adminRoleIsAdministrator, true)
+assert.equal(out.memberRoleIsMember, true)
+assert.equal(out.noArchitectRoleBadge, true)
+assert.equal(out.rosterStrayTitleShownAsMember, true)
 assert.equal(out.noConfigOnListing, true)
 assert.equal(out.seesUserConnector, true)
 assert.equal(out.recordsNotSessions, true)

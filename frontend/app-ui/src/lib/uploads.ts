@@ -77,7 +77,7 @@ export function citationQualifier(c: Citation): string | undefined {
   const status = (c.status || '').toLowerCase()
   if (c.missing === true || status === 'missing') return 'source missing'
   if (c.expired === true || status === 'expired') return 'source expired'
-  if (c.unverified === true || status === 'unverified') return 'unverified'
+  if (c.unverified === true || status === 'unverified') return 'unverified source'
   if (c.conflicting === true || status === 'conflicting') return 'conflicts with another source'
   if (c.outside_session === true || status === 'outside_session') return 'outside this session'
   return undefined

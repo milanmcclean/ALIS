@@ -937,12 +937,21 @@ def websearch(body: WebSearchBody, user: dict = Depends(current_user)) -> dict:
     """User-initiated web search: reached ONLY by an authenticated user's explicit
     action — the model never calls this. Runs the confined search-airlock pipeline against the
     placeholder no-log provider; OFF by default (admin-enable). Returns cited UNTRUSTED material."""
-    from websearch import run_user_websearch  # local import (adds the spark search-airlock to path)
     q = (body.query or "").strip()
     if not q:
         raise HTTPException(400, "empty query")
     if len(q) > 256:  # mirror the airlock query cap at the edge too
         raise HTTPException(400, "query too long")
+    # Off by default, admin-enabled. Check the flag before importing so a disabled deployment answers
+    # cleanly instead of running the pipeline.
+    if os.getenv("ALIS_WEBSEARCH_ENABLED", "0") != "1":
+        raise HTTPException(503, "Web search is turned off on this deployment.")
+    # The pipeline lives in the compute node's search-airlock. On a host where that tree is not on the
+    # path (for example the front-end host), answer with a clean unavailable rather than a 500 import error.
+    try:
+        from websearch import run_user_websearch  # local import (adds the search-airlock to path)
+    except ImportError:
+        raise HTTPException(503, "Web search is not available on this host.")
     return run_user_websearch(q)
 
 
@@ -1520,6 +1529,12 @@ _SECRET_NAME = re.compile(r"[A-Za-z0-9._:-]{1,80}")
 MAX_SECRET_CHARS = 16384
 # The settings a user has, with what each accepts. Anything else is refused.
 USER_SETTINGS: dict = {"sidebar_collapsed": lambda v: isinstance(v, bool),
+                       # Versioned ids of the landing's suggestion cards the user dismissed. Bounded
+                       # so one account can't store an unbounded blob; per-user, so no cross-account leak.
+                       "dismissed_suggestions": lambda v: (
+                           isinstance(v, list) and len(v) <= 200
+                           and all(isinstance(x, str) and 0 < len(x) <= 80 for x in v)
+                       ),
                        }
 
 

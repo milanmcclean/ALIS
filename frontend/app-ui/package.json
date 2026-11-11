@@ -14,6 +14,8 @@
     "test:uploads-ui": "node tests/uploads.browser.mjs",
     "test:admin-ui": "node tests/admin.browser.mjs",
     "test:integration": "node tests/integration.browser.mjs",
+    "test:composer-ui": "node tests/composer.browser.mjs",
+    "test:surfaces-ui": "node tests/surfaces.browser.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"

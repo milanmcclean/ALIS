@@ -10,7 +10,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useChat } from '../state/chat'
 import { api } from '../api/client'
 import { isAllowedUpload, isStoredUnreadUpload, UPLOAD_ACCEPT, UPLOAD_STORED_UNREAD, UPLOAD_TYPES_LABEL } from '../lib/uploads'
-import { CloseIcon, PlusIcon } from './icons'
+import { CloseIcon } from './icons'
+import { ComposerMenu } from './ComposerMenu'
 import { ComputeStatus } from './ComputeStatus'
 import { ModelPicker } from './ModelPicker'
 
@@ -26,7 +27,7 @@ const PLACEHOLDERS: Record<string, string> = {
 }
 
 export function Composer() {
-  const { send, busy, draft, setDraft, composerRef, mode, startUpload, modesError } = useChat()
+  const { send, busy, draft, setDraft, composerRef, mode, startUpload, modesError, modes, selectMode } = useChat()
   const placeholder = (mode && PLACEHOLDERS[mode.id]) || 'Write a message…'
   const text = draft
   const setText = setDraft
@@ -135,17 +136,14 @@ export function Composer() {
                      transition-all duration-350 ease-glide
                      focus-within:border-ink focus-within:shadow-lift"
         >
-          {/* attach "+" */}
-          <button
-            data-testid="composer-attach"
-            onClick={() => fileInputRef.current?.click()}
-            title="Attach a file"
-            aria-label="Attach a file"
-            className="shrink-0 w-9 h-9 rounded-md flex items-center justify-center text-ink-3
-                       hover:text-ink hover:bg-surface/70 transition-colors duration-250 ease-glide focus-quiet"
-          >
-            <PlusIcon size={20} />
-          </button>
+          {/* "+" action menu — add files, switch capability (real actions only) */}
+          <ComposerMenu
+            modes={modes}
+            activeModeId={mode?.id ?? null}
+            onSelectMode={selectMode}
+            onAddFiles={() => fileInputRef.current?.click()}
+            rendering={isRendering}
+          />
           <input ref={fileInputRef} type="file" multiple accept={isRendering ? undefined : UPLOAD_ACCEPT} className="hidden" data-testid="composer-file" aria-hidden="true" tabIndex={-1} onChange={onPick} />
 
           <textarea

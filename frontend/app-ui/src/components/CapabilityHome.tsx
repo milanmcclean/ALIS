@@ -19,6 +19,7 @@ import { PLAN_REVIEW_MAX_SHEETS } from '../lib/plan-review'
 import type { ChecklistListing } from '../types'
 import { isAllowedUpload, isStoredUnreadUpload, UPLOAD_ACCEPT, UPLOAD_STORED_UNREAD, UPLOAD_TYPES_LABEL } from '../lib/uploads'
 import { Landing } from './Landing'
+import { ArchBackground } from './ArchBackground'
 import { CapabilityIcon } from './icons'
 
 export function CapabilityHome() {
@@ -29,9 +30,10 @@ export function CapabilityHome() {
 
   return (
     <div className="relative flex-1 overflow-y-auto">
+      <ArchBackground />
       <div
         key={mode.id}
-        className="relative min-h-full flex flex-col items-center justify-center px-8 py-16 animate-fade-up"
+        className="relative z-10 min-h-full flex flex-col items-center justify-center px-8 py-16 animate-fade-up"
       >
         <div className="w-full max-w-[640px] flex flex-col items-center text-center">
           <div className="text-ink-2 mb-5 [&_svg]:w-10 [&_svg]:h-10">
@@ -296,7 +298,7 @@ export function ChecklistEntry() {
           className={`px-3 py-1.5 rounded-full border text-caption transition-colors duration-200 ease-glide focus-quiet
             ${withNote ? 'border-ink bg-surface text-ink' : 'border-line text-ink-2 hover:text-ink hover:border-line-strong'}`}
         >
-          Also draft a note (unverified)
+          Also draft a note
         </button>
         {blocker && <span className="text-caption text-ink-3">{blocker}</span>}
       </div>

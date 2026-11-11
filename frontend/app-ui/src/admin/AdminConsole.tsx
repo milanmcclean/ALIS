@@ -9,6 +9,22 @@ import type { AccountRequest, AdminConnector, AdminConnectorType, AdminUser, Aud
 
 type Tab = 'accounts' | 'logs' | 'ops' | 'connectors' | 'debug'
 
+// Platform roles shown with a readable, consistent label. Display only: authorization stays with the
+// server's role field (admin vs member), which this never rewrites. Firm roles such as Architect are a
+// separate concept the backend does not yet model and are intentionally not inferred from this field.
+function roleLabel(role: string): string {
+  if (role === 'admin') return 'Administrator'
+  if (role === 'member') return 'Member'
+  return role ? role.charAt(0).toUpperCase() + role.slice(1) : 'Member'
+}
+
+// The roster authorizes self-registration; it grants a PLATFORM role, not a firm or professional title.
+// Only one admin exists (enforced by the database), so a roster entry registers as a Member. A stray
+// firm title in the data (for example "architect") is never shown here as if it were a platform role.
+function rosterRoleLabel(role: string): string {
+  return role === 'admin' ? 'Administrator' : 'Member'
+}
+
 export function AdminConsole({ onClose: closeConsole }: { onClose: () => void }) {
   const [tab, setTab] = useState<Tab>('accounts')
 
@@ -184,7 +200,7 @@ function AccountsTab() {
                 <span className="text-ink w-[170px] truncate">{u.display_name || u.username}</span>
                 <span className="text-ink-2 w-[150px] truncate">{u.username}</span>
                 <span className="text-ink-3 flex-1 truncate">{u.email || 'no email'}</span>
-                <span className={`px-2 py-0.5 rounded-full border text-micro ${u.role === 'admin' ? 'border-accent-soft text-accent' : 'border-line text-ink-3'}`}>{u.role}</span>
+                <span data-testid={`user-role-${u.username}`} className={`inline-flex items-center justify-center px-2 py-0.5 rounded-full border text-micro ${u.role === 'admin' ? 'border-accent-soft text-accent' : 'border-line text-ink-3'}`}>{roleLabel(u.role)}</span>
                 {u.disabled ? <span className="text-[#e6a8a8] text-micro">disabled</span> : null}
                 {u.locked ? <span className="text-accent text-micro">locked out</span> : null}
                 <span className="text-ink-3 text-micro w-[170px] truncate text-right">last in: {when(u.last_login)}</span>
@@ -206,8 +222,8 @@ function AccountsTab() {
           {roster.map((r) => (
             <div key={r.email} className="flex items-center gap-3 px-3 py-2.5 text-caption">
               <span className="text-ink flex-1 truncate">{r.email}</span>
-              <span className="px-2 py-0.5 rounded-full border text-micro border-line text-ink-3">{r.role}</span>
-              <span className="text-ink-3 text-micro">{r.registered ? 'registered' : 'pending'}</span>
+              <span data-testid={`roster-role-${r.email}`} className="inline-flex items-center justify-center min-w-[92px] px-2 py-0.5 rounded-full border text-micro border-line text-ink-3">{rosterRoleLabel(r.role)}</span>
+              <span className="text-ink-3 text-micro w-[72px] text-center">{r.registered ? 'registered' : 'pending'}</span>
               <button onClick={() => act(() => api.rosterRemove(r.email), `Removed ${r.email} from roster`)}
                 className="text-micro text-ink-3 hover:text-ink focus-quiet">Remove</button>
             </div>

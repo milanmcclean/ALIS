@@ -351,7 +351,7 @@ function SecretsSection() {
         onSubmit={(e) => { e.preventDefault(); save() }}
         className="mt-4 flex flex-col gap-3"
       >
-        <Field label="Name" value={name} testid="secret-name" placeholder="revit-token" onChange={setName} />
+        <Field label="Name" value={name} testid="secret-name" placeholder="Name this secret" onChange={setName} />
         <label className="flex flex-col gap-1.5">
           <span className="label-caps">Value</span>
           <input
