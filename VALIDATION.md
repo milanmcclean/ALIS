@@ -138,6 +138,24 @@ application behaviour, and none of it is installed.
   lockfiles, not restored; the encrypted backup set was not decrypted or tested, and this drill does not replace that.
 - Decision (2026-11-11): **passed**, as a local drill from unencrypted copies.
 
+## Security review
+
+### 2026-11-11: live, read-only, open items recorded
+- Scope: both hosts of the installed release, read-only. Listeners, firewall rules and counters, service accounts and unit
+  settings, SSH policy, the modes of the token and database files, the unauthenticated API surface and seven days of access
+  logs were captured. Reachability was probed from the compute node and from a workstation that is neither host, over the
+  office network and over the VPN mesh. Nothing was changed on either host and no secret file was opened.
+- Verified: the `:8200` firewall is live and admits only the front-end (every request in seven days came from it or from
+  loopback; probes from elsewhere are dropped and logged); Redis, Qdrant, Ollama and OCR answer on loopback only; the BFF
+  answers on loopback only and the UI only on the office subnet; the schema routes on `:8200` are off; the token files and
+  the database are owner-only; the service token is compared in constant time and its rotation procedure is documented.
+- Open: TLS is not yet terminated at the front-end, so sign-in and session tokens cross the office network in clear text
+  ([SECURITY.md](SECURITY.md#known-gaps)); sessions don't expire; the compute node's service account still holds the broad
+  sudo grant that [INSTALLATION.md](INSTALLATION.md#8-rotate-the-token-and-reduce-privilege) says to replace, and its units
+  run without systemd hardening; SSH still accepts passwords on both hosts; operating-system updates are pending on both
+  hosts; the web search route fails with a server error on the front-end.
+- Conclusion (2026-11-11): the HTTPS terminator is the item that gates wider staff access. The rest are open hardening items.
+
 ## Hardware and model gates (G1–G5)
 
 G1–G5 have passed on the installed releases, each once. A gate is open until an accepted record is added here; the

@@ -12,7 +12,7 @@ The platform assists; it doesn't certify. Everything it produces starts `unverif
 | Platform to source files | Read-only OS mount plus `resolve_source_path` confinement |
 | Upload to the curated index | Separate per-session collections. Upload code can't name the curated one, and promotion is a manual, reviewed step |
 | Uploaded file to the orchestrator | Size cap, type allowlist checked by first bytes, confined spool path, and parsing in separate processes, so a malformed file can't take the service down |
-| Platform to internet | None. Web search isn't offered in the app, and its route returns canned placeholder text. The external-LLM airlock (`compute/airlock/`) is off too, with no endpoint configured |
+| Platform to internet | None. Web search isn't offered in the app; its route is reachable only by a signed-in user and fails on a front-end without the search airlock installed, which is the deployed state. The external-LLM airlock (`compute/airlock/`) is off too, with no endpoint configured |
 
 ## Credentials
 
@@ -50,6 +50,11 @@ before removing any broad sudo grant. Steps are in [INSTALLATION.md](INSTALLATIO
   unless `ALIS_DEBUG=1`, which is for local development.
 - The token and uploaded documents cross the wire in clear text on the LAN path. The host-scoped firewall limits who can reach
   the port, not who can observe the network.
+- User sign-in and session tokens also cross the office LAN in clear text until the HTTPS terminator in
+  `frontend/deploy/dell-stage/overlay/caddy/` is deployed. The UI's static server answers every response, proxied `/api`
+  included, with `Access-Control-Allow-Origin: *`, so any origin can read its unauthenticated routes.
+- BFF sessions don't expire. A token stays valid until the user signs out or changes password or an administrator revokes
+  it, and it's stored unhashed in the database (mode 0600).
 - No per-project authorization exists inside the curated index. Uploads, jobs, and flagged results are scoped to the user who made them. The admin sees every user's flagged results in the review queue, to oversee them, and can see and disable a user's connectors without seeing their secrets.
 - Per-user owner-scoping is implemented and covered by an automated two-user BFF TestClient suite. That is not complete multi-user or adversarial security acceptance. Redis write access can forge job provenance; provenance is a marker, not user authentication.
 - Uploaded files are parsed by PyMuPDF, pdfplumber, and ezdxf without an OS sandbox. Separate processes contain a crash, not a
