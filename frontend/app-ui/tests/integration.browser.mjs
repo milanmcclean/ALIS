@@ -347,6 +347,8 @@ try {
   out.concurrentJobsRecovered = true
 
   await reloadPending(ann, /HOLD one/)
+  // The progress panel fills from its own request after the page shows the job; wait for it, not for the instant.
+  await ann.getByTestId('task-progress').waitFor({ timeout: 15000 }).catch(() => {})
   out.workerRecoveryReload = await ann.getByTestId('task-progress').count() > 0
 
   await sendText(ann, 'RACE_FINISH now')
