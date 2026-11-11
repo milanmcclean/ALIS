@@ -5,14 +5,15 @@ import { engineChoiceBlocked, engineIsSelectable, engineRuntimeLabel, engineRunt
 test('an idle Ollama model is installed, not broken', () => {
   const idle = { loaded: false, fits_now: true, fits_ever: true }
   assert.equal(engineRuntimeState(idle), 'available_to_serve')
-  assert.equal(engineRuntimeLabel(idle), 'Installed, not resident')
+  assert.equal(engineRuntimeLabel(idle), 'Installed, not loaded')
   assert.equal(engineIsSelectable(idle), true)
   assert.doesNotMatch(engineRuntimeLabel(idle), /uninstalled|broken|faulted/i)
 })
 
-test('Ollama ps residency is resident, not merely configured', () => {
+test('Ollama ps residency is loaded, not merely configured', () => {
   assert.equal(engineRuntimeState({ loaded: true, fits_now: true }), 'resident')
-  assert.equal(engineRuntimeLabel({ loaded: true, fits_now: true }), 'Resident')
+  // The affirmative label says what is loaded now, the plain counterpart of "Installed, not loaded".
+  assert.equal(engineRuntimeLabel({ loaded: true, fits_now: true }), 'Loaded')
 })
 
 test('Nemotron is not serving unless runtime evidence says so', () => {

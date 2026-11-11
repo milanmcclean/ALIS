@@ -39,4 +39,11 @@ def make_models_router(cfg: dict) -> APIRouter:
         except models.ModelUnavailable as e:
             raise HTTPException(409, str(e)) from None
 
+    @router.post("/models/unload")
+    def unload(body: LoadBody) -> dict:
+        try:
+            return models.unload(cfg, body.model)
+        except models.ModelUnavailable as e:
+            raise HTTPException(409, str(e)) from None
+
     return router

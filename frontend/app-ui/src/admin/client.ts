@@ -86,6 +86,10 @@ export const api = {
   downloadArchive: (name: string) => download(`/admin/audit/archives/${encodeURIComponent(name)}`, name),
   models: () => req<ModelPolicy>('GET', '/admin/models'),
   setModels: (body: { default: string; allowed: string[] }) => req<{ ok: boolean }>('PUT', '/admin/models', body),
+  loadModel: (name: string) =>
+    req<{ ok: boolean; name: string; resident: boolean; status: string; detail: string }>('POST', '/admin/models/load', { name }),
+  unloadModel: (name: string) =>
+    req<{ ok: boolean; name: string; resident: boolean; status: string; detail: string }>('POST', '/admin/models/unload', { name }),
   errors: () => req<{ errors: AuditEntry[] }>('GET', '/admin/ops/errors'),
   lockouts: () => req<{ lockouts: { scope: string; who: string; failures: number; wait: number }[] }>('GET', '/admin/ops/lockouts'),
   clearLockouts: () => req<{ ok: boolean }>('POST', '/admin/ops/lockouts/clear'),

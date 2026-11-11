@@ -61,15 +61,15 @@ export function engineRuntimeLabel(engine: EngineRuntimeInput, opts?: { switchin
     case 'faulted': return 'Faulted'
     case 'loading': return 'Loading'
     case 'busy': return 'Busy'
-    case 'resident': return 'Resident'
+    case 'resident': return 'Loaded'
     case 'unavailable': return 'Unavailable'
     case 'unreachable': return 'Unreachable'
     case 'unsupported': return 'Unsupported for this task'
     case 'not_installed': return 'Not installed'
     case 'capacity_constrained': return 'Waiting for capacity'
-    case 'available_to_serve': return 'Installed, not resident'
+    case 'available_to_serve': return 'Installed, not loaded'
     case 'configured': return 'Configured, not serving'
-    default: return 'Installed, not resident'
+    default: return 'Installed, not loaded'
   }
 }
 

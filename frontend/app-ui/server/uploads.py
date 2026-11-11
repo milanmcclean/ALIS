@@ -131,6 +131,32 @@ def node_models(orch_url: str) -> Optional[dict]:
         return None
 
 
+def _node_model_op(orch_url: str, op: str, name: str, timeout: float) -> tuple[bool, str]:
+    """Relay a model load/unload to the node. (accepted, detail). The caller confirms residency
+    separately from /models — a node that accepts the request has not necessarily finished."""
+    try:
+        resp = httpx.post(f"{orch_url.rstrip('/')}/models/{op}", json={"model": name}, headers=_auth(), timeout=timeout)
+    except httpx.HTTPError as error:
+        return False, f"unreachable: {type(error).__name__}"
+    if resp.status_code == 404:
+        return False, "unsupported"   # this node has no such endpoint
+    if resp.status_code >= 400:
+        try:
+            detail = str(resp.json().get("detail", resp.text))
+        except ValueError:
+            detail = resp.text
+        return False, (detail or f"HTTP {resp.status_code}")[:200]
+    return True, "accepted"
+
+
+def node_model_load(orch_url: str, name: str) -> tuple[bool, str]:
+    return _node_model_op(orch_url, "load", name, timeout=300.0)
+
+
+def node_model_unload(orch_url: str, name: str) -> tuple[bool, str]:
+    return _node_model_op(orch_url, "unload", name, timeout=120.0)
+
+
 def node_load_model(orch_url: str, model: str) -> dict:
     """Load a model on the compute node. This can take minutes, and the answer says how many."""
     try:

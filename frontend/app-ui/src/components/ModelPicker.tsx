@@ -96,6 +96,9 @@ export function ModelPicker() {
   const fallback = current ? null : engines.find((e) => e.is_default) ?? engines[0]
   const shown = current ?? fallback
   const selectionMissing = Boolean(selected && !current && fallback)
+  // What is actually resident on the shared machine right now — not merely what's selected. Shown so the
+  // reader always knows what's loaded, even when it isn't their current choice.
+  const loadedNow = engines.filter((e) => engineRuntimeState(e) === 'resident')
   const heavy = routing.heavy
   const everyday = routing.everyday
   const heavyFallback = heavy && heavy.resident !== true && (heavy.state === 'not_running' || heavy.state === 'unreachable' || heavy.state === 'timeout' || heavy.available === false)
@@ -120,9 +123,23 @@ export function ModelPicker() {
       {open && (
         <div role="menu" data-testid="model-menu"
           className="absolute right-0 bottom-full mb-2 z-40 w-[250px] rounded-xl border border-line bg-paper-2 shadow-2xl animate-fade-in">
+          <div data-testid="model-loaded-now" className="px-3.5 py-2 text-micro border-b border-line-soft leading-relaxed">
+            {loadedNow.length ? (
+              <span className="text-ink-3">Loaded now · <span className="text-ink-2">{loadedNow.map(modelLabel).join(', ')}</span></span>
+            ) : (
+              <span className="text-ink-3">Nothing is loaded right now.</span>
+            )}
+          </div>
           {shown && (
-            <div className="flex items-center gap-3 px-3.5 h-11 text-caption text-ink border-b border-line-soft" title={shown.name}>
-              <span className="flex-1 truncate">{switching ? 'Loading…' : modelLabel(shown)}</span>
+            <div className="flex items-center gap-3 px-3.5 py-2 text-caption text-ink border-b border-line-soft" title={shown.name}>
+              <span className="flex-1 min-w-0">
+                <span className="block truncate">{switching ? 'Loading…' : modelLabel(shown)}</span>
+                {/* Selected is not the same as loaded: show the selected model's authoritative runtime
+                    state so this agrees with More Models, Compute Status and the admin console. */}
+                <span className="block text-micro text-ink-3 truncate" data-testid="selected-runtime">
+                  {switching === shown.id ? 'Loading' : `Selected · ${engineRuntimeLabel(shown, { switching: switching === shown.id })}`}
+                </span>
+              </span>
               <Check />
             </div>
           )}

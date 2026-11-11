@@ -327,7 +327,7 @@ try {
   await qwen.waitFor()
   await nemo.waitFor()
   out.idleOllamaInstalled = (await qwen.getAttribute('data-runtime-state')) === 'available_to_serve'
-    && /Installed, not resident/.test(await qwen.innerText())
+    && /Installed, not loaded/.test(await qwen.innerText())
   out.nemotronNotServing = (await nemo.getAttribute('data-runtime-state')) === 'configured'
     && /Configured, not serving/.test(await nemo.innerText())
   out.idleOllamaNotBroken = !/uninstalled|broken|faulted/i.test(await qwen.innerText())

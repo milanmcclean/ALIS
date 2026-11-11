@@ -198,6 +198,37 @@ def load(cfg: dict, name: str, memory=memory_gb) -> dict:
                 "load_seconds": round(reported / 1e9, 1) if reported else None}
 
 
+def unload(cfg: dict, name: str, memory=memory_gb) -> dict:
+    """Unload a resident model now (Ollama keep_alive=0). One at a time. Never deletes weights; the
+    model stays installed and can be loaded again. Residency is confirmed from /api/ps, not assumed."""
+    with _load_lock:
+        try:
+            rows = inventory(cfg, memory=memory)["models"]
+        except requests.RequestException as e:
+            raise ModelUnavailable("The model server isn't answering.") from e
+        row = next((m for m in rows if m["name"] == name), None)
+        if row is None:
+            raise ModelUnavailable(f"{name} isn't a model this node has.")
+        if not row["loaded"]:
+            return {"model": name, "already_unloaded": True, "resident": False}
+        try:
+            res = requests.post(f"{_base(cfg)}/api/generate",
+                                json={"model": name, "prompt": "", "keep_alive": 0, "stream": False},
+                                timeout=LOAD_TIMEOUT_S)
+            res.raise_for_status()
+        except requests.RequestException as e:
+            raise ModelUnavailable(f"{name} didn't unload: {type(e).__name__}") from e
+        # Residency is read back, not assumed. If it can't be read, say so (None) rather than report the
+        # model gone: the caller then treats the unload as requested, not confirmed.
+        try:
+            ps = requests.get(f"{_base(cfg)}/api/ps", timeout=10)
+            ps.raise_for_status()
+            loaded = {m.get("name") for m in ps.json().get("models", [])}
+        except (requests.RequestException, ValueError, AttributeError):
+            return {"model": name, "already_unloaded": False, "resident": None}
+        return {"model": name, "already_unloaded": False, "resident": name in loaded}
+
+
 def choice_for(cfg: dict, name: Optional[str]) -> Optional[str]:
     """The model a job may run on. Refuses rather than risk a job running the box out of memory."""
     if not name:

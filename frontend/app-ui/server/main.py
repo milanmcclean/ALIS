@@ -487,6 +487,69 @@ def admin_models_set(body: ModelPolicyBody, admin: dict = Depends(require_admin)
     return {"ok": True, "default": body.default, "allowed": body.allowed}
 
 
+# In-process guard so two admins (or a double-click) can't issue overlapping load/unload for one model.
+_model_ops_inflight: set = set()
+
+
+class ModelOpBody(BaseModel):
+    name: str
+
+
+def _model_lifecycle(op: str, name: str, admin: dict) -> dict:
+    """Shared admission + relay + honest-status for load/unload. Residency is always re-read from the
+    node; this never reports a model loaded (or unloaded) until the node's own inventory confirms it."""
+    name = (name or "").strip()
+    inv = uploads.node_models(ORCH_URL)
+    if not inv:
+        raise HTTPException(503, "The compute node can't list its models right now.")
+    row = {m["name"]: m for m in inv["models"]}.get(name)
+    if not row:
+        raise HTTPException(400, f"{name!r} isn't a model this node has.")
+    if op == "load":
+        _, allowed = _engine_policy(inv)
+        if name not in allowed:
+            raise HTTPException(409, f"{name} isn't in the allowed set; add it to the policy first.")
+        if row["loaded"]:
+            raise HTTPException(409, f"{name} is already resident.")
+        if not row["fits_ever"]:
+            raise HTTPException(409, f"{name} needs about {row['needs_gb']} GB, more than this machine can hold.")
+        if not row["fits_now"]:
+            raise HTTPException(409, f"{name} won't fit right now (available {inv['memory_available_gb']} GB); unload another model first.")
+    else:  # unload
+        if not row["loaded"]:
+            raise HTTPException(409, f"{name} isn't resident.")
+    if name in _model_ops_inflight:
+        raise HTTPException(409, f"An operation for {name} is already in progress.")
+    _model_ops_inflight.add(name)
+    try:
+        ok, detail = (uploads.node_model_load if op == "load" else uploads.node_model_unload)(ORCH_URL, name)
+        if not ok:
+            store.record_audit(admin["username"], f"admin.model_{op}_failed", target=name, detail=detail, level="warn")
+            if detail == "unsupported":
+                raise HTTPException(501, f"This compute node does not support {op}ing models over the API.")
+            raise HTTPException(502, f"The node refused the {op}: {detail}")
+        after = uploads.node_models(ORCH_URL) or inv
+        loaded_now = bool(next((m for m in after["models"] if m["name"] == name), {}).get("loaded", op == "unload"))
+        done = (op == "load" and loaded_now) or (op == "unload" and not loaded_now)
+        store.record_audit(admin["username"], f"admin.model_{op}", target=name, detail="confirmed" if done else "requested")
+        status = {"load": ("loaded", "load_requested"), "unload": ("unloaded", "unload_requested")}[op]
+        return {"ok": True, "name": name, "resident": loaded_now, "status": status[0] if done else status[1],
+                "detail": ("Confirmed by the node." if done
+                           else f"{op.capitalize()} requested; the node has not confirmed residency yet.")}
+    finally:
+        _model_ops_inflight.discard(name)
+
+
+@app.post("/api/admin/models/load")
+def admin_model_load(body: ModelOpBody, admin: dict = Depends(require_admin)) -> dict:
+    return _model_lifecycle("load", body.name, admin)
+
+
+@app.post("/api/admin/models/unload")
+def admin_model_unload(body: ModelOpBody, admin: dict = Depends(require_admin)) -> dict:
+    return _model_lifecycle("unload", body.name, admin)
+
+
 @app.post("/api/admin/roster")
 def admin_roster_add(body: RosterAddBody, admin: dict = Depends(require_admin)) -> dict:
     _admin_throttle(admin)

@@ -474,6 +474,7 @@ function ModelsSection({ setMsg }: { setMsg: (n: Notice) => void }) {
   const [policy, setPolicy] = useState<ModelPolicy | null>(null)
   const [allowed, setAllowed] = useState<string[]>([])
   const [def, setDef] = useState('')
+  const [busyOp, setBusyOp] = useState<string | null>(null)
   const load = useCallback(async () => {
     try { const p = await api.models(); setPolicy(p); setAllowed(p.allowed); setDef(p.default ?? '') }
     catch (e) { setMsg({ kind: 'err', text: failure(e, "couldn't read the models") }) }
@@ -487,6 +488,21 @@ function ModelsSection({ setMsg }: { setMsg: (n: Notice) => void }) {
     try { await api.setModels({ default: def, allowed }); setMsg({ kind: 'ok', text: `Models saved. Default ${def}; ${allowed.length} allowed.` }); await load() }
     catch (e) { setMsg({ kind: 'err', text: failure(e, 'save failed') }) }
   }
+  // Load/unload are server-admitted (fit, policy, conflict) and only ever report residency the node
+  // confirms. Load is confirmed explicitly because it consumes GPU memory on the compute node.
+  async function runOp(op: 'load' | 'unload', name: string) {
+    if (op === 'load' && !window.confirm(`Load ${name}? This consumes GPU memory on the compute node.`)) return
+    setBusyOp(name)
+    try {
+      const r = op === 'load' ? await api.loadModel(name) : await api.unloadModel(name)
+      setMsg({ kind: r.resident === (op === 'load') ? 'ok' : 'err', text: `${name}: ${r.detail}` })
+      await load()
+    } catch (e) {
+      setMsg({ kind: 'err', text: failure(e, `${op} failed`) })
+    } finally {
+      setBusyOp(null)
+    }
+  }
   return (
     <Section title={`Models (${policy.memory_available_gb} of ${policy.memory_total_gb} GB free)`}>
       <div className="rounded-lg border border-line divide-y divide-line-soft mb-3" data-testid="admin-models">
@@ -496,7 +512,15 @@ function ModelsSection({ setMsg }: { setMsg: (n: Notice) => void }) {
             <input type="radio" name="default-model" aria-label={`Make ${m.name} the default`} checked={def === m.name} disabled={!allowed.includes(m.name)} onChange={() => setDef(m.name)} data-testid={`default-${m.name}`} />
             <span className="text-ink flex-1 truncate">{m.name}</span>
             <span className="text-micro text-ink-3">{m.size_gb} GB{m.needs_gb != null ? `, needs ${m.needs_gb}` : ''}</span>
-            <span className="text-micro text-ink-3">{engineRuntimeLabel(m)}{m.last_load_seconds ? ` · last load ${m.last_load_seconds} s` : ''}</span>
+            <span className={`text-micro ${m.loaded ? 'text-accent' : 'text-ink-3'}`} data-testid={`model-state-${m.name}`}>{engineRuntimeLabel(m)}{m.last_load_seconds ? ` · last load ${m.last_load_seconds} s` : ''}</span>
+            {m.loaded ? (
+              <button onClick={() => runOp('unload', m.name)} disabled={busyOp === m.name} data-testid={`unload-${m.name}`}
+                className="text-micro text-ink-3 hover:text-ink focus-quiet disabled:opacity-40">{busyOp === m.name ? '…' : 'Unload'}</button>
+            ) : (
+              <button onClick={() => runOp('load', m.name)} disabled={busyOp === m.name || !m.fits_now || !allowed.includes(m.name)} data-testid={`load-${m.name}`}
+                title={!m.fits_ever ? 'Too big for this machine' : !m.fits_now ? 'Not enough free memory right now' : !allowed.includes(m.name) ? 'Allow it first' : 'Load onto the compute node'}
+                className="text-micro text-ink-3 hover:text-ink focus-quiet disabled:opacity-40">{busyOp === m.name ? '…' : 'Load'}</button>
+            )}
             {!m.fits_ever && <span className="text-micro text-[#e6a8a8]">too big for this machine</span>}
           </div>
         ))}
