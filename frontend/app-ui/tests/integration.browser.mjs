@@ -162,10 +162,11 @@ try {
   const ann = await browser.newPage({ viewport: { width: 1280, height: 900 } })
   await signIn(ann, 'ann')
   out.signedIn = true
-  await ann.getByTestId('compute-status').waitFor()
-  out.computeStatusShown = /Compute available|Compute node unavailable|Compute status unknown/.test(
-    await ann.getByTestId('compute-status').innerText(),
-  )
+  // The status line shows a placeholder until the BFF answers; wait for an answer, not for the element.
+  const computeStatus = ann.getByTestId('compute-status')
+  const computeStatusText = /Compute available|Compute node unavailable|Compute status unknown/
+  await computeStatus.filter({ hasText: computeStatusText }).waitFor({ timeout: 15000 }).catch(() => {})
+  out.computeStatusShown = computeStatusText.test(await computeStatus.innerText())
 
   await ann.reload(NAV)
   await ann.getByTestId('sidebar').waitFor({ state: 'visible', timeout: 20000 })
