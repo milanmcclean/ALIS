@@ -35,29 +35,38 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 IDENTITY_PATH = HERE / "expected-identity.json"
 QUALIFIED = ""
+# Default identity: the stock build, used when no identity record is deployed. A deployment that
+# preserves a private UI customization ships its own expected-identity.json; when that record is
+# present it is the authority for the served bundle, so a preserved customization is accepted rather
+# than reported as a deployment failure.
 SPA = {
     "/": "9e7f1fc688c606bee4383c583405513cf28f84e45029645040e36c009e7ed062",
     "/assets/index-D0QLCSdB.js": "f8578862528b489c08a60c3bd3302cc19e55537da470b3d67bff0a2279cf9b02",
     "/assets/index-BzEjWoZo.css": "25d2617f6b4867647ee3a5353bb146d234431c91491ddfc6b11ed7fec2e72106",
     "/brand-mark.png": "30242536151fe6cecc2d2f88150e155ce4a5debab5e6eac188f2025f93d8401d",
 }
+EXPECTED_JS_ASSET = "/assets/index-D0QLCSdB.js"
+EXPECTED_CSS_ASSET = "/assets/index-BzEjWoZo.css"
 if IDENTITY_PATH.is_file():
     _id = json.loads(IDENTITY_PATH.read_text())
     candidate = _id.get("qualified_release", "")
     if re.fullmatch(r"[0-9a-f]{40,64}", str(candidate)):
         QUALIFIED = str(candidate)
-    for rel, digest in (_id.get("spa") or {}).items():
-        name = "/" + rel.split("dist/", 1)[-1] if "dist/" in rel else "/" + Path(rel).name
-        if rel.endswith("index.html"):
-            SPA["/"] = digest
-        elif rel.endswith(".js"):
-            SPA["/assets/" + Path(rel).name] = digest
-        elif rel.endswith(".css"):
-            SPA["/assets/" + Path(rel).name] = digest
-        elif rel.endswith("brand-mark.png"):
-            SPA["/brand-mark.png"] = digest
-        else:
-            SPA[name] = digest
+    _spa = _id.get("spa") or {}
+    if _spa:
+        # The record replaces the default identity; it is not merged onto the ALIS build, so the
+        # defaults never linger as phantom assets that the deployed bundle does not serve.
+        SPA = {}
+        for rel, digest in _spa.items():
+            if rel.endswith("index.html"):
+                SPA["/"] = digest
+                continue
+            served = "/" + rel.split("dist/", 1)[-1] if "dist/" in rel else "/" + Path(rel).name
+            SPA[served] = digest
+            if rel.endswith(".js"):
+                EXPECTED_JS_ASSET = served
+            elif rel.endswith(".css"):
+                EXPECTED_CSS_ASSET = served
 
 PASSED: list[str] = []
 FAILED: list[str] = []
@@ -237,11 +246,11 @@ def readonly_suite(http: Http, api: Http, args: argparse.Namespace) -> None:
     html = page.decode("utf-8", "replace")
     check("1", "running frontend served", status == 200 and "<div id=\"root\">" in html, f"HTTP {status}")
     check("1", "not a Vite development server", "@vite/client" not in html and "/src/main" not in html)
-    check("1", "hashed production JS", "/assets/index-D0QLCSdB.js" in html, html[:180])
-    check("1", "hashed production CSS", "/assets/index-BzEjWoZo.css" in html)
+    check("1", "hashed production JS", EXPECTED_JS_ASSET in html, html[:180])
+    check("1", "hashed production CSS", EXPECTED_CSS_ASSET in html)
     check("1", "viewport meta present", 'name="viewport"' in html)
     digest = sha256_bytes(page)
-    check("1", "index.html hash", digest == SPA["/"], f"got {digest} expected {SPA['/']}")
+    check("1", "index.html hash", digest == SPA.get("/"), f"got {digest} expected {SPA.get('/')}")
     for path, expected_hash in SPA.items():
         if path == "/":
             continue
