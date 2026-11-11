@@ -180,6 +180,8 @@ try {
   const restartCtx = await browser.newContext()
   const restart = await restartCtx.newPage({ viewport: { width: 1280, height: 900 } })
   await signIn(restart, 'ann')
+  // The recents list fills from the BFF after the sidebar renders; wait for the item, not for the element.
+  await restart.getByRole('listitem', { name: /sheet A1/ }).waitFor({ timeout: 15000 }).catch(() => {})
   out.browserRestartSeesWork = /sheet A1/.test(await restart.locator('[data-testid=sidebar]').innerText())
   await restart.close()
   await restartCtx.close()
