@@ -217,6 +217,15 @@ def _now() -> float:
     return time.time()
 
 
+# Server-side session lifetime. Idle expiry ends a session that has not been used in this long; the
+# absolute cap ends it regardless of use. Both are env-tunable so a deployment can shorten them without
+# a code change. A valid request slides the idle clock (throttled). Revocation (logout, password
+# change, disable, admin revoke) deletes the row immediately and is independent of these.
+SESSION_IDLE_TTL_S = float(os.getenv("ALIS_SESSION_IDLE_TTL_S", str(30 * 24 * 3600)))       # 30 days
+SESSION_ABSOLUTE_TTL_S = float(os.getenv("ALIS_SESSION_ABSOLUTE_TTL_S", str(90 * 24 * 3600)))  # 90 days
+_SESSION_SLIDE_MIN_S = 60.0  # don't rewrite last_seen more than once a minute per session
+
+
 def _uid(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(8)}"
 
@@ -333,6 +342,12 @@ class Store:
         ccols = {r["name"] for r in self.db.execute("PRAGMA table_info(conversations)")}
         if "starred" not in ccols:
             self.db.execute("ALTER TABLE conversations ADD COLUMN starred INTEGER NOT NULL DEFAULT 0")
+        # Session idle tracking. Additive: older code ignores the column, so a rollback is clean and
+        # existing sessions keep working (seeded to created_at).
+        scols = {r["name"] for r in self.db.execute("PRAGMA table_info(sessions)")}
+        if "last_seen" not in scols:
+            self.db.execute("ALTER TABLE sessions ADD COLUMN last_seen REAL")
+            self.db.execute("UPDATE sessions SET last_seen = created_at WHERE last_seen IS NULL")
         # Exactly one admin, enforced by the database. The roster can't carry the role either.
         self.db.execute("UPDATE roster SET role = ? WHERE role = ?", (MEMBER_ROLE, ADMIN_ROLE))
         admins = self.db.execute("SELECT COUNT(*) AS n FROM users WHERE role = ?", (ADMIN_ROLE,)).fetchone()["n"]
@@ -493,22 +508,58 @@ class Store:
 
     def create_session(self, user_id: str) -> str:
         token = secrets.token_urlsafe(32)
+        now = _now()
         self.db.execute(
-            "INSERT INTO sessions (token, user_id, created_at) VALUES (?,?,?)",
-            (token, user_id, _now()),
+            "INSERT INTO sessions (token, user_id, created_at, last_seen) VALUES (?,?,?,?)",
+            (token, user_id, now, now),
         )
         self.db.commit()
         return token
+
+    def purge_expired_sessions(self) -> int:
+        """Delete sessions past the idle or absolute lifetime. Opportunistic (called on login) and
+        safe to run on a schedule."""
+        now = _now()
+        n = self.db.execute(
+            "DELETE FROM sessions WHERE (? - created_at) > ? OR (? - COALESCE(last_seen, created_at)) > ?",
+            (now, SESSION_ABSOLUTE_TTL_S, now, SESSION_IDLE_TTL_S),
+        ).rowcount
+        self.db.commit()
+        return n
+
+    def revoke_user_sessions(self, user_id: str) -> int:
+        """Sign a user out of every session (their own 'sign out everywhere')."""
+        n = self.db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,)).rowcount
+        self.db.commit()
+        return n
 
     def user_for_id(self, user_id: str) -> Optional[sqlite3.Row]:
         return self.db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
 
     def user_for_token(self, token: str) -> Optional[sqlite3.Row]:
-        row = self.db.execute(
-            "SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND u.disabled = 0",
-            (token,),
+        sess = self.db.execute(
+            "SELECT user_id, created_at, last_seen FROM sessions WHERE token = ?", (token,)
         ).fetchone()
-        return row
+        if sess is None:
+            return None
+        now = _now()
+        created = sess["created_at"]
+        last = sess["last_seen"] if sess["last_seen"] is not None else created
+        # Expired by idle or absolute lifetime: delete the row and present as no session.
+        if (now - created) > SESSION_ABSOLUTE_TTL_S or (now - last) > SESSION_IDLE_TTL_S:
+            self.db.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            self.db.commit()
+            return None
+        user = self.db.execute(
+            "SELECT * FROM users WHERE id = ? AND disabled = 0", (sess["user_id"],)
+        ).fetchone()
+        if user is None:
+            return None
+        # Sliding renewal, throttled so an active session isn't rewritten on every request.
+        if (now - last) > _SESSION_SLIDE_MIN_S:
+            self.db.execute("UPDATE sessions SET last_seen = ? WHERE token = ?", (now, token))
+            self.db.commit()
+        return user
 
     def delete_session(self, token: str) -> None:
         self.db.execute("DELETE FROM sessions WHERE token = ?", (token,))

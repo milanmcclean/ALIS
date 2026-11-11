@@ -87,6 +87,8 @@ run frontend/app-ui/server test_plan_review_route env PYTHONPATH=.:../.. ALIS_OR
   uv run --project "$ROOT/frontend" python test_plan_review_route.py
 run frontend/app-ui/server test_search_scopes env PYTHONPATH=.:../.. ALIS_ORCH_TOKEN=test-only-token \
   uv run --project "$ROOT/frontend" python test_search_scopes.py
+run frontend/app-ui/server test_session_lifecycle env PYTHONPATH=.:../.. ALIS_ORCH_TOKEN=test-only-token \
+  uv run --project "$ROOT/frontend" python test_session_lifecycle.py
 [ -f "$ROOT/frontend/app-ui/server/test_job_failure.py" ] && \
   run frontend/app-ui/server test_job_failure env PYTHONPATH=.:../.. ALIS_ORCH_TOKEN=test-only-token \
     uv run --project "$ROOT/frontend" python test_job_failure.py

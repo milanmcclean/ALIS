@@ -247,6 +247,7 @@ def login(body: LoginBody, request: Request) -> dict:
                                detail=f"from {_client_ip(request)}: too many failed sign-ins", level="warn")
         raise HTTPException(401, "invalid credentials")
     store.login_clear(keys["pair"])               # this source knows the password. Other sources stay counted.
+    store.purge_expired_sessions()                 # opportunistic cleanup of idle/absolute-expired sessions
     token = store.create_session(row["id"])
     store.record_audit(row["username"], "auth.login", detail=f"from {_client_ip(request)}")
     return {"token": token, "user": _public_user(dict(row))}
@@ -673,6 +674,15 @@ def logout(authorization: Optional[str] = Header(default=None)) -> dict:
     if authorization and authorization.lower().startswith("bearer "):
         store.delete_session(authorization.split(" ", 1)[1].strip())
     return {"ok": True}
+
+
+@app.post("/api/auth/logout-all")
+def logout_all(user: dict = Depends(current_user)) -> dict:
+    """Sign out of every session for this account, including the current one. Revocation is immediate
+    and independent of the idle/absolute expiry."""
+    revoked = store.revoke_user_sessions(user["id"])
+    store.record_audit(user["username"], "auth.logout_all", detail=f"{revoked} session(s) revoked")
+    return {"ok": True, "sessions_revoked": revoked}
 
 
 RECOVERY_COPY = "If an account exists, whoever looks after this system can help. No email is sent from here."
