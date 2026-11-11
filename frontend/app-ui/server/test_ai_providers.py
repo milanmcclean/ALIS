@@ -118,6 +118,40 @@ check("refused destinations are never contacted", HITS["n"] == before, f"{HITS['
 r = client.post("/api/me/ai-providers", json={"name": "LAN", "base_url": "http://10.0.0.5/v1", "api_key": GOOD_KEY}, headers=A)
 check("registering a private-network provider is refused (400)", r.status_code == 400, f"{r.status_code} {r.text[:120]}")
 check("a refused registration stores nothing", not client.get("/api/me/ai-providers", headers=A).json()["providers"])
+
+# The connection goes to the address that was checked. A DNS answer that changes between the check and the
+# request (public first, then loopback) can't redirect it, because the name is resolved once and the request
+# is sent to that address with the provider's name in the Host header and the TLS server name.
+import httpx  # noqa: E402
+answers = iter(["8.8.8.8", "127.0.0.1", "127.0.0.1"])
+lookups = []
+sent = []
+real_getaddrinfo, real_send = ai_providers.socket.getaddrinfo, httpx.Client.send
+
+
+def rebinding_getaddrinfo(host, port, *a, **k):
+    lookups.append(host)
+    return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (next(answers), port))]
+
+
+def capture_send(self, request, **k):
+    sent.append(request)
+    return httpx.Response(200, json={"data": [{"id": "pinned-model"}]}, request=request)
+
+
+ai_providers.socket.getaddrinfo, httpx.Client.send = rebinding_getaddrinfo, capture_send
+try:
+    pinned = ai_providers.verify("https://provider.example:8443/v1", GOOD_KEY)
+finally:
+    ai_providers.socket.getaddrinfo, httpx.Client.send = real_getaddrinfo, real_send
+req = sent[0] if sent else None
+check("a provider request goes to the vetted address, resolved once",
+      pinned.get("ok") is True and len(sent) == 1 and req.url.host == "8.8.8.8" and req.url.port == 8443
+      and lookups == ["provider.example"], f"{pinned} {[str(r.url) for r in sent]} lookups={lookups}")
+check("the pinned request carries the provider's name for Host and TLS",
+      req is not None and req.headers.get("host") == "provider.example:8443"
+      and req.extensions.get("sni_hostname") == "provider.example",
+      f"host={req and req.headers.get('host')} sni={req and req.extensions.get('sni_hostname')}")
 os.environ["ALIS_AI_PROVIDER_PRIVATE_HOSTS"] = "127.0.0.1"
 
 # adapter
