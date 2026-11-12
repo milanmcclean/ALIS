@@ -208,7 +208,14 @@ class Orchestrator:
         if not session_id or job.application == ApplicationType.document_ingest:
             return self.retriever
         from app.uploads.retrieval import make_session_retriever
-        restricted = job.application in self._DOCUMENT_RESTRICTED
+        from app.query_scope import document_only_request
+        # Restricted to the uploaded document when the capability is inherently document-scoped OR the user's
+        # request EXPLICITLY excludes other projects / the curated corpus ("using only the uploaded …", "do not
+        # use other projects or organizational reference documents"). curated_reference=False means no curated
+        # passage is ever gathered — the boundary is enforced before retrieval, not by asking the model to ignore
+        # curated evidence after it has already entered the context and the citations.
+        restricted = (job.application in self._DOCUMENT_RESTRICTED
+                      or document_only_request(job.input.instruction or ""))
         return make_session_retriever(self.cfg, session_id, self.retriever, curated_reference=not restricted)
 
     def _note_session_coverage(self, job: Job, result) -> None:

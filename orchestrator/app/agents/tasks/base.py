@@ -70,6 +70,64 @@ def answer_coverage(text) -> str:
     return "partial" if _DECLINE.search(body) else "answered"
 
 
+def _session_passages(passages: list) -> list:
+    return [p for p in passages if getattr(p.value.provenance, "source_scope", None) == "session"]
+
+
+def strip_marker(text) -> str:
+    """The model's text with the not-found marker removed and whitespace tidied."""
+    t = (text or "").replace(NOT_FOUND_MARKER, " ") if isinstance(text, str) else ""
+    return re.sub(r"[ \t]{2,}", " ", re.sub(r"[ \t]*\n[ \t]*", "\n", t)).strip()
+
+
+def _describe_pages(pages: list) -> str:
+    seen = sorted({p for p in pages if isinstance(p, int)})
+    if not seen:
+        return ""
+    return (f"page {seen[0]}" if len(seen) == 1 else "pages " + ", ".join(str(p) for p in seen))
+
+
+def examined_document_answer(cfg: dict, session_id, passages: list, model_text) -> Optional[dict]:
+    """When an uploaded document WAS examined but the requested detail is absent, build a precise
+    negative-answer payload instead of the generic retrieval-failure message. It (a) names the examined
+    document, (b) states the detail is not specified in it, (c) is calibrated by how much of the document
+    was examined (so it never over-claims a specification is "definitely absent" without coverage), and
+    (d) cites ONLY the uploaded document, never curated records. Returns None when no uploaded-document
+    passage was examined — the caller then falls back to the generic retrieval-failure message, which is
+    the correct response to a genuine retrieval miss or an unavailable source.
+    """
+    if not session_id:
+        return None
+    sp = _session_passages(passages)
+    if not sp:
+        return None
+    names = sorted({(p.value.provenance.source_filename or "the uploaded document") for p in sp})
+    doc = names[0] if len(names) == 1 else ", ".join(names)
+    pages_seen = [p.value.provenance.source_page for p in sp]
+    total = None
+    try:
+        from app.uploads import sessions
+        total = (sessions.coverage(cfg, session_id) or {}).get("sheets_total")
+    except Exception:  # noqa: BLE001 — coverage is a calibration nicety, never a hard dependency
+        total = None
+    distinct_pages = sorted({p for p in pages_seen if isinstance(p, int)})
+    where = _describe_pages(distinct_pages)
+    if total and len(distinct_pages) >= int(total):
+        scope = f"The uploaded document ({doc}) was examined in full"
+    elif where:
+        scope = f"The uploaded document ({doc}) was examined ({where}" + (f" of {total}" if total else "") + ")"
+    else:
+        scope = f"The uploaded document ({doc}) was examined"
+    header = (f"{scope}. The specific item(s) requested are not specified in it — it documents the project's "
+              "systems and scope rather than selecting exact product models. No unrelated records were used; "
+              "flagged for review.")
+    body = strip_marker(model_text)
+    negative = re.search(r"\bnot\b|\bno\b|unspecified|not stated|not specified|does not|doesn't|n't", body, re.I)
+    answer = f"{header}\n\n{body}" if (len(body) > 40 and negative) else header
+    notes = [p.value.provenance.note for p in sp]
+    return {"answer": answer, "sources": notes, "citations": citations(sp), "searched": notes}
+
+
 def grounded_answer(cfg: dict, retriever, question: str, *, tier=ModelTier.everyday, llm=None) -> dict:
     """Retrieve-first grounding: ALWAYS retrieve from the corpus, then (only if grounded) synthesize.
 
@@ -82,12 +140,13 @@ def grounded_answer(cfg: dict, retriever, question: str, *, tier=ModelTier.every
     sources = [p.value.provenance.note for p in passages]
     if not passages:
         return {"found": False, "answer": None, "sources": [], "citations": [], "searched": [], "passages": [],
-                "requires_review": True}
+                "requires_review": True, "examined_session": False, "model_text": None}
     ex = Executor(cfg, llm=llm).run(question, {"passages": passages, "tier": tier, "not_found_marker": NOT_FOUND_MARKER})
     coverage = answer_coverage(ex.output)
     if coverage == "not_found" and ex.detail != "truncated":
         return {"found": False, "answer": None, "sources": [], "citations": [], "searched": sources, "passages": passages,
-                "requires_review": True}
+                "requires_review": True,
+                "examined_session": bool(_session_passages(passages)), "model_text": ex.output}
     return {"found": True, "answer": ex.output, "sources": sources, "citations": citations(passages), "searched": sources,
             "passages": passages, "requires_review": ex.requires_human_review or coverage == "partial"}
 

@@ -113,9 +113,15 @@ def deterministic_augment(cfg: dict, task: str, passages: list) -> Optional[Augm
         lines = []
         for i, (r, v) in enumerate(ranked, 1):
             pct = rounded(pcts[r.row_id]) if r.row_id in pcts else None
-            lines.append(f"  {i}. {r.label} — ${v:,}" + (f" ({pct}% of ${table.stated_total:,})" if pct is not None and table.stated_total else ""))
-        block = ("\n\nCOMPUTED FROM THE SOURCE TABLE (program-computed; state these EXACTLY, in this order, and do "
-                 "not recompute, reorder, or add others):\n" + "\n".join(lines))
+            if pct is not None and table.stated_total:
+                # Show the division explicitly so the answer carries the equation, not just the result.
+                lines.append(f"  {i}. {r.label} — ${v:,}  ({v:,} ÷ {table.stated_total:,} = {pct}% of the "
+                             f"${table.stated_total:,} high-end total)")
+            else:
+                lines.append(f"  {i}. {r.label} — ${v:,}")
+        block = ("\n\nCOMPUTED FROM THE SOURCE TABLE (program-computed; state these EXACTLY, in this order, "
+                 "showing each division equation as written, and do not recompute, reorder, or add others):\n"
+                 + "\n".join(lines))
         calc = DeterministicCalc(operation="top_n", column=col, result=[[r.label, v] for r, v in ranked],
                                  table_id=table.table_id, source_doc=table.source_doc, source_hash=table.source_hash,
                                  inputs={"n": n})

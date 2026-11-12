@@ -92,7 +92,16 @@ class SessionRetriever:
         if self.on_search:
             self.on_search()
         try:
-            own = self.session.search(query, k=k, min_score=min_score)
+            # A document-wide enumeration / "what is not specified" question must be answered from the WHOLE
+            # uploaded document, not a top-k relevance slice that can drop a page holding part of the answer
+            # (for example a quantities page that shares none of the question's words). Fall back to top-k if the
+            # backend can't enumerate its points.
+            from app.query_scope import document_coverage_intent
+            own = []
+            if document_coverage_intent(query) and hasattr(self.session, "document_passages"):
+                own = self.session.document_passages(query)
+            if not own:
+                own = self.session.search(query, k=k, min_score=min_score)
         except Exception as e:  # noqa: BLE001 — the uploaded document is unavailable (ingest failed/pending)
             # NEVER silently substitute the curated corpus for a document-scoped request. Signal the
             # unavailable document distinctly, so the capability returns an actionable unavailable state.

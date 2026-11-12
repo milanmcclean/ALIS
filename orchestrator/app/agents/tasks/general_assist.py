@@ -11,7 +11,8 @@ from schemas.jobs import Job
 
 from app.agents.core import solve as core_solve
 
-from .base import TaskAgent, TaskResult, answer_coverage, citations, not_found_message, unavailable_message
+from .base import (TaskAgent, TaskResult, answer_coverage, citations, examined_document_answer,
+                   not_found_message, unavailable_message)
 from .declare import UIMode, capability
 from .knowledge_qa import KnowledgeQAAgent
 from .researcher_agent import ResearcherAgent
@@ -70,10 +71,21 @@ class GeneralAssistAgent(TaskAgent):
             )
         coverage = answer_coverage(res.answer)
         if coverage == "not_found":
+            session_id = job.input.parameters.get("session_id")
+            # Examined the uploaded document but the requested detail is absent -> say so precisely, citing only
+            # the uploaded document, rather than the generic retrieval-failure message.
+            examined = examined_document_answer(self.cfg, session_id, res.passages, res.answer)
+            if examined:
+                return TaskResult(
+                    application=job.application, output=examined, requires_human_review=True,
+                    provenance_summary=(f"examined the uploaded document; requested detail not specified "
+                                        f"({len(examined['citations'])} page(s) examined)"),
+                    detail="examined - detail not specified - flagged for review",
+                )
             searched = res.cited_sources()
             return TaskResult(
                 application=job.application,
-                output={"answer": not_found_message(bool(job.input.parameters.get("session_id"))),
+                output={"answer": not_found_message(bool(session_id)),
                         "sources": [], "citations": [], "searched": searched},
                 requires_human_review=True,
                 provenance_summary=f"not found: {len(searched)} passage(s) searched, none answered this",

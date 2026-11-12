@@ -25,6 +25,10 @@ CANDIDATE_POOL = 50
 RERANK_CANDIDATES = 40
 RERANK_MAX_PICKS = 3
 RERANK_PASSAGE_CHARS = 500
+# A document-wide coverage scan (enumeration / "what is not specified") returns the whole uploaded document
+# rather than a top-k relevance slice, bounded so the grounding prompt stays sane. A session upload is small;
+# this comfortably covers a full ROM, and the orchestrator still discloses any sheets that were not indexed.
+DOCUMENT_SCAN_MAX = 120
 # A curated reference beside an upload's own passages asks for fewer than this, and doesn't need the model's time.
 RERANK_MIN_K = 5
 # A passage below the cosine floor still counts as relevant if it holds this share of the question's terms,
@@ -159,6 +163,32 @@ class QdrantRetriever:
         """What the projects named in a question are matched on. Empty without a lexical index."""
         index = self._lexical_index()
         return index.project_terms(query) if index else set()
+
+    def document_passages(self, query: str, limit: int = DOCUMENT_SCAN_MAX) -> list:
+        """Whole-document coverage: EVERY stored chunk as a Passage, in document order (source_page, then
+        chunk_index), bounded by `limit`. For a document-wide enumeration / "what is not specified" question,
+        where a top-k relevance slice silently drops a page that holds part of the answer (e.g. a quantities
+        page that doesn't share the question's 'systems' vocabulary). Returns [] if the store can't enumerate
+        its points (the in-memory stub) — the caller then falls back to the normal top-k search."""
+        if not hasattr(self.store, "all_payloads"):
+            return []
+        from training.rag.hybrid import query_terms, tokens as _toks
+        points = self.store.all_payloads()
+
+        def _order(item):
+            _pid, pl = item
+            page = pl.get("source_page")
+            chunk = pl.get("chunk_index")
+            return (page if isinstance(page, int) else 1_000_000_000,
+                    chunk if isinstance(chunk, int) else 0)
+
+        points = sorted(points, key=_order)[: max(1, int(limit))]
+        qt = set(query_terms(query))
+        out = []
+        for _pid, pl in points:
+            held = (len(qt & set(_toks(pl.get("text") or ""))) / len(qt)) if qt else 0.0
+            out.append(self._passage(pl, round(max(held, 0.0), 4)))
+        return out
 
     def search(self, query: str, k: int = 5, min_score: Optional[float] = None):
         """Return up to k list[Passage] for the query, best first, with provenance.
