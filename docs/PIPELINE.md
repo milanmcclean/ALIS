@@ -37,9 +37,26 @@ Agents can call registered tools from their own code with `self.tool(name, ...)`
 
 When a job carries `session_id`, the orchestrator wraps the shared retriever in a `SessionRetriever` before building the agent. Agents don't change: they call `.search()` as always. They get the session's passages first, then up to `curated_reference_k` curated ones, each marked with its scope. The Executor is told to never state an organization record as a fact about the uploaded project.
 
+A session search that can't read the session's collection raises `SessionUnavailable` instead of returning curated passages alone, and the agent answers that the uploaded document couldn't be read, flagged for review. A request that asks for the uploaded document only ("using only the uploaded document", "don't use other projects"), and every checklist check, checklist draft and document markup, gathers no curated passages at all. A question about the whole document (list every system, what isn't specified, whether a model number is stated anywhere) gets every chunk of it in page order, up to 120, instead of the top few. When such a document doesn't state what was asked, the reply names the document, says it was examined and how much of it, and cites only it.
+
 An answer from a partly read document, whether it's still being read or finished with sheets unread, says how many sheets were readable, and goes to review.
 
 A checklist goes further: while any of a session's files is still being read it gives no report at all, because a partial set would report as missing whatever just hasn't been read yet. It says so and goes to review. It does the same when there's no document set, or nothing in it could be read.
+
+## Evidence checks
+
+`app/evidence/` holds deterministic checks the answer path can use, each behind its own flag, all off by default
+([DEPLOYMENT.md](DEPLOYMENT.md#configuration-points)):
+
+| Flag | Effect |
+|---|---|
+| `deterministic_tables` | For a ranking, top-N or total over an uploaded table, the program parses the table (including two-column Low/High budgets, ranked by the High column) and computes the answer against the stated total, with each division shown; the Executor is told to state that block. It refuses, and the answer goes to review, when coverage is incomplete, the columns are ambiguous, a row is uncertain or a value can't be attributed |
+| `evidence_contract` | Checks, claim by claim, that the answer states the computed figures. A contradiction marks the answer for review |
+| `lexical_mutation_aware` | Invalidates the in-process BM25 index on any content change in a collection, not only on a change in its point count |
+| `direct_document` | Eligibility and evidence assembly for answering from a whole small document. Nothing routes to it yet |
+| `project_revision` | Project and revision identity, with ambiguity preserved. Nothing enforces it yet, and with no entitlement policy access is unchanged |
+
+`app/evidence/eval/` is a harness for scoring answers against reviewed keys, with a synthetic question set.
 
 ## Rules agents can't opt out of
 

@@ -7,7 +7,7 @@ the repository.
 
 | Level | Compute node | Front-end host |
 |---|---|---|
-| Installed | Yes, release `156b30b` | Yes: the `156b30b` package, then the session, connector and provider back end and the corrected UI from these sources ([below](#production-installation)) |
+| Installed | Yes: release `156b30b`, then the model unload endpoint (2026-11-11) and the source-isolation, evidence and answer-path changes (2026-11-12) from these sources, and the Qdrant open-file limit ([below](#production-installation)) | Yes: the `156b30b` package, then the back end and UI from these sources, updated last on 2026-11-12 ([below](#production-installation)) |
 | Health verified | Yes, at installation | Yes, at each installation, and again each time the compute release changed |
 | Automated tests | `./build.sh --qualify` passes in CI | The same run |
 | Hardware and model qualified | **G1–G5 passed** on 2026-11-10, G1 on release `73425a2` and G2–G5 on release `3923f1e`, each once, on synthetic inputs. The lower vLLM memory setting once proposed was measured on 2026-11-11 (G6) and is unsupported; 0.75 stays the only setting that serves | The Windows shell is not qualified |
@@ -22,15 +22,64 @@ service.
 | Feature | Tested against | In production |
 |---|---|---|
 | Session expiry, sign-out everywhere | BFF suite on disposable databases. The `last_seen` migration was rehearsed on a copy of a production-shaped database: accounts, passwords, sessions and settings were kept, and the old query still resolved | Installed on the front-end host, 2026-11-11 |
-| Admin model load/unload; orchestrator `POST /models/unload` | Simulated: BFF suite against a stub node, orchestrator suite against a simulated model server | The console's controls are installed. The compute node has the load endpoint but not the unload one yet. No model has been loaded or unloaded through this path |
+| Admin model load/unload; orchestrator `POST /models/unload` | BFF suite against a stub node; orchestrator suite against a simulated model server. On the compute node, the node API loaded and unloaded two real models (Qwen3 30B and Qwen3-VL), confirmed from the model runtime, with the weights kept | Installed on both hosts. Loading or unloading from the admin console, through the front-end host, isn't recorded |
 | MCP transport and connector probe | Disposable stdio servers: environment isolation, oversized and unterminated output, process-group cleanup, cancellation | Installed with no transport configured, so the probe reports none |
-| External AI providers | Simulated: a local mock provider over real HTTP, with the opt-in and the destination guard. Never a real provider account | Installed without the opt-in and the destination guard ([correspondence](#source-correspondence)) |
+| External AI providers | Simulated: a local mock provider over real HTTP, with the opt-in and the destination guard. Never a real provider account | The BFF with the opt-in and the destination guard is installed, with providers off. The installed UI predates the "turned off" state, so it still shows the add form ([correspondence](#source-correspondence)) |
 | Composer menu, kept dismissals, shared background, model and role labels, connectors page | UI unit tests and browser suites against the real BFF | Installed on the front-end host, 2026-11-11, under the deployment's own branding; accepted visually by the owner |
 | Web search answers 503 | BFF suite | Installed on the front-end host |
+| An unavailable uploaded document fails closed | Orchestrator suites over the real retrievers with a failing session store: the answer is an actionable "couldn't read the document" result flagged for review, never organization records in its place | Installed and in use, 2026-11-12 |
+| Document-only requests | Orchestrator suites: an explicit "only the uploaded document" request gathers no organization records at all, and an ordinary request still gets them, attributed separately | Installed and in use, 2026-11-12. A real-model run on the compute node returned no organization passages for such a request |
+| Whole-document coverage for list and "what isn't specified" questions | Orchestrator suites over the real hybrid retriever: every page reaches the model, independent of chunk order; a focused question still uses top-k | Installed and in use, 2026-11-12. A real-model run reached the quantities page that top-k had dropped |
+| "Examined, not specified" answers | Orchestrator suites: the reply names the examined document, says how much of it was examined, and cites only it; a retrieval miss still gets the generic reply | Installed and in use, 2026-11-12 |
+| Checklist drafting source isolation | Two conflicting synthetic projects, each with the document available, unavailable and searched empty: the deterministic check is unaffected and the narrative never substitutes other records | Installed, 2026-11-12. A queued checklist-drafting job hasn't run end to end in production |
+| Deterministic table ranking and totals (`ALIS_EVIDENCE_TABLES`) | Unit suites on synthetic budgets, including two-column Low/High pages; Executor integration; safeguard suite (incomplete coverage, ambiguous columns, uncertain rows and unattributable values are refused, not computed) | **Enabled**, 2026-11-12. On the compute node, with Qwen3 30B, a fresh budget upload produced the program-computed top three with the division shown |
+| Evidence contract (`ALIS_EVIDENCE_CONTRACT`) | Unit suites: claim-level checks that the model stated the computed figures; a wrong ranking is flagged for review | **Enabled**, 2026-11-12 |
+| Mutation-aware lexical index (`ALIS_LEXICAL_MUTATION_AWARE`) | Unit suite: in-place replacement, delete-and-insert at the same count, and metadata changes all invalidate the index; unchanged content doesn't | **Enabled**, 2026-11-12. Measured overhead on the curated collection: about 3 ms |
+| Direct-document eligibility and evidence assembly (`ALIS_EVIDENCE_DIRECT_DOCUMENT`) | Unit suites | Installed, **not active**: no answer path routes to it yet, so the flag has no effect |
+| Project and revision identity (`ALIS_EVIDENCE_PROJECT_REVISION`) | Unit suites: an ambiguous revision is reported, never chosen; with no entitlement policy, access is unchanged | Installed, **not active**: nothing enforces it, and no entitlement policy exists |
+| Evaluation harness | Unit suite on the synthetic question set | Installed; not a production measure |
+| Checklist examples: no forced selection, start without one, per-user dismissal kept in the browser | UI unit tests | Installed on the front-end host, 2026-11-12 |
+| Collapsible setup panel in checklist drafting and plan review | Render test of the real components; UI unit tests | Installed on the front-end host, 2026-11-12. **Not yet accepted** in a signed-in browser session |
+| Dialogs fit short screens | Browser suite at 1366×768 and 1280×720 against the real BFF | Installed on the front-end host, 2026-11-11 |
+| Qdrant open-file limit (65,536) | Recreating the container and creating, writing, searching and deleting a disposable collection | Installed on the compute node, 2026-11-12 |
 
 ## Production installation
 
 These checks come from each installation's acceptance; this repository did not re-run them.
+
+**Compute node, 2026-11-12.** Four changes, each applied only after the files on the node matched the expected
+baseline, each with a rollback copy, and each followed by the orchestrator's authenticated health check:
+- the Qdrant container recreated with an open-file limit of 65,536 after it had refused to create collections; the
+  curated collection and every session collection were kept, with the same point counts;
+- the source-isolation update (unavailable documents fail closed; checklist drafting never substitutes other records);
+- the evidence modules, with every flag off, then `ALIS_LEXICAL_MUTATION_AWARE`, `ALIS_EVIDENCE_TABLES` and
+  `ALIS_EVIDENCE_CONTRACT` turned on one at a time in the service's environment;
+- the answer-path corrections (document-wide coverage, document-only requests, "examined, not specified" replies, and
+  the division shown in a computed ranking).
+
+After the evidence modules, a real-model check with Qwen3 30B on a fresh upload of a real project budget, run in the
+orchestrator process because the queue runner stays off, returned the program-computed top three with page
+citations and no other project's material; the safeguard refused a total over an ambiguous multi-page parse. After
+the corrections, the same kind of check reached every page for a whole-document question, gathered no organization
+records for a document-only request, answered a missing specification with the examined-document reply, and
+computed the ranking with its divisions. Each check used a disposable upload that was removed afterwards. The model
+unload endpoint, the queues, the curated collection and the runner setting were unchanged by all four.
+
+**Front-end host UI, 2026-11-12.** Two UI updates, each replacing only the built UI, with a rollback copy: checklist
+examples (no forced selection, an explicit start without one, per-user dismissal), then the collapsible setup panel.
+After each, the BFF's files and its database were byte-identical to before, sign-in still answered 401 without a
+session, and the HTTPS address on the office LAN answered from the host
+itself; no office client's check is recorded. The collapsible panel's behaviour in a signed-in browser
+session is the owner's remaining acceptance step.
+
+**Compute node, model unload endpoint, 2026-11-11.** Two files added `POST /models/unload` beside the existing load
+endpoint; the route answered 401 without a token afterwards (404 before). The node API then loaded and unloaded
+Qwen3 30B and Qwen3-VL: each load raised residency and lowered free memory, each unload cleared residency and
+returned the memory, and the weights stayed installed. The queues and the curated collection were unchanged.
+
+**Front-end host, BFF security update, 2026-11-11.** `ai_providers.py` and `main.py` from this repository replaced the
+installed ones: external providers are off unless `ALIS_AI_PROVIDERS_ENABLED=1`, provider addresses are checked and
+pinned, and a model policy change is audited. The deployment hasn't turned providers on.
 
 **Front-end host, back end and UI, 2026-11-11.** The session, model, connector and provider back end was installed,
 then the corrected UI later the same day. Both came from these sources (before the three corrections listed under
@@ -88,7 +137,7 @@ adds only the G1 gate runner and its test; no runtime file changed.
   reached the new orchestrator with its service token, and the UI and the BFF's database were unchanged.
 - The runner's unit test passes in the installed tree.
 
-One job was submitted after this installation: the G1 gate's, recorded [below](#g1-2026-11-10-passed).
+One job was submitted after this installation: the G1 gate's, recorded [below](#g1-2026-11-10-passed-direct-orchestrator-path).
 
 **Compute node, release `3457c5b`, installed and accepted on 2026-11-09 and since replaced.** It replaced `db23ad0` and
 brought in the [job lifecycle](docs/ARCHITECTURE.md#job-lifecycle).
@@ -133,20 +182,22 @@ isn't in the installed package.
 
 ## Source correspondence
 
-The compute node runs `156b30b`, a commit of the engineering repository. The front-end host runs that release's BFF
-package with the 2026-11-11 back end from these sources, and a UI built from these sources with the deployment's own
-branding. This repository's history starts fresh, so no commit here is an installed commit, and a package built here isn't
-byte-identical to an installed one.
+The compute node runs `156b30b`, a commit of the engineering repository, with the 2026-11-11 and 2026-11-12 changes
+applied in place. The front-end host runs that release's BFF package with back-end files from these sources, and a UI
+built from these sources with the deployment's own branding. This repository's history starts fresh, so no commit here
+is an installed commit, and a package built here isn't byte-identical to an installed one. On 2026-11-12 every
+installed source file on both hosts was hashed, read-only, and compared with this tree.
 
-| Area | Compared with the installed releases |
+| Area | Compared with what is installed |
 |---|---|
-| Orchestrator application code | Byte-identical to `156b30b`, except `app/orchestrator/models.py` and `app/server/models.py`, which add `POST /models/unload`; that isn't installed |
-| BFF | Matches the installed back end, except three corrections made here: a model policy change records its audit entry and answers `ok` again; external providers need `ALIS_AI_PROVIDERS_ENABLED=1` and a public provider address; an MCP server's output is read in bounded pieces even without line breaks. In the installed back end, external providers are open to every signed-in user and their addresses aren't checked. Install these corrections before relying on either feature |
-| UI | The installed UI's sources, plus the "turned off" state for external providers and one reworded comment. The installed build also carries the deployment's branding, which isn't here |
+| Orchestrator application code | Of the 25 files changed on the node since `156b30b`, 12 are byte-identical here. Ten differ only in comments and docstrings: their syntax trees match once docstrings are removed. The evaluation fixtures `app/evidence/eval/harness.py` and `synthetic.py` use a synthetic project and a neutral category name; the evaluation-harness suite covers them. `app/orchestrator/models.py` carries one correction made here: unload reports residency as unknown when it can't read the model runtime. Every other application file is byte-identical to the node's |
+| Compute configuration | `compute/containers/docker-compose.yml` is byte-identical, with the Qdrant open-file limit. The node's `config/config.*.yaml` are its own site files and stay private; the tracked ones are generic. The evidence flags are set in the service's environment, not in a file here |
+| BFF | Every installed module is byte-identical except `mcp_client.py`, which carries the bounded-read correction made here: an MCP server's output is read in bounded pieces even without line breaks. The deployment configures no MCP server, so the installed version never starts one. Four tests installed with the package differ by fixture names |
+| UI | The installed UI's sources, identical for the dialogs, checklist examples and collapsible setup panel apart from one comment heading and two test labels, plus three differences made here: the external-providers card shows a "turned off" state and hides the add form while providers are off, the API client reads that state, and one comment is reworded. The installed build also carries the deployment's name, logo and favicon, which aren't here |
 | Compute node redeploy script | Byte-identical to `156b30b` |
 | Gate runners (G1; G2–G5) and their tests | Byte-identical to the files installed with `3923f1e` and kept in `156b30b` |
 | Front-end deployment tooling | `apply-to-existing.sh` no longer names a file this tree doesn't ship. `pack.sh` records the frontend commit from `HEAD`, and its STARTUP and ROLLBACK text is corrected. `post_install_acceptance.py` waits for readiness |
-| Tests, CI, documentation | Fixtures use fictional names. Two tests no longer depend on the build host. In the job lifecycle test, two checks are timed from the job's submission rather than from process start, which made them fail on slower hosts, and one comment is reworded. CI installs a browser. The documentation is corrected. Internal process documents, release-packaging tooling, and tests tied to the engineering history aren't published |
+| Tests, CI, documentation | Fixtures use fictional names; the suites for the 2026-11-12 changes use synthetic projects, documents and figures in place of the real document they were first written against. Two tests no longer depend on the build host. In the job lifecycle test, two checks are timed from the job's submission rather than from process start, which made them fail on slower hosts, and one comment is reworded. One browser test writes screenshots only when asked. CI installs a browser. The documentation is corrected. Internal process documents, release-packaging tooling, and tests tied to the engineering history aren't published |
 
 Beyond the rows above, everything changed here relative to the installed releases is in tooling, tests, CI and
 documentation.

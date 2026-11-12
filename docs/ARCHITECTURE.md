@@ -145,7 +145,7 @@ manifest. Point ids derive from `source::chunk_index`, so re-ingesting a documen
 `embedding_dim` with the live collection and fails loud on a proven mismatch, because a silent mismatch would produce
 confident wrong grounding.
 
-A job with a `session_id` searches that session's collection first and then takes a few curated passages as reference. Each passage
+A job with a `session_id` searches that session's collection first and then takes a few curated passages as reference, unless the request is limited to the uploaded document, in which case it takes none. If the session's collection can't be read, the job fails closed rather than answering from curated passages alone. Each passage
 says which it is (`source_scope`), and so does its citation.
 
 ## State ownership

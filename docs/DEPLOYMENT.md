@@ -58,8 +58,23 @@ Everything per-deployment is a value you set, never a constant in the code.
 | `ALIS_MCP_COMMANDS` | BFF environment | Optional. JSON map from connector type to a vetted launch command, e.g. `{"revit": ["/opt/mcp/revit-server"]}`. Empty means the connector probe reports no transport |
 | `ALIS_AI_PROVIDERS_ENABLED` | BFF environment | `1` to let users add external AI providers. Off by default |
 | `ALIS_AI_PROVIDER_PRIVATE_HOSTS` | BFF environment | Optional. Comma-separated provider hosts allowed even though they resolve to private addresses, for a deployment's own OpenAI-compatible server |
+| `ALIS_EVIDENCE_TABLES`, `ALIS_EVIDENCE_CONTRACT`, `ALIS_LEXICAL_MUTATION_AWARE` | Orchestrator service environment, or `evidence_tables_enabled`, `evidence_contract_enabled`, `lexical_mutation_aware_enabled` in the config | Optional, off by default. `1` turns on deterministic table answers, the evidence contract, and content-aware lexical index invalidation. The lexical one is read from the environment only. See [PIPELINE.md](PIPELINE.md#evidence-checks) |
+| `ALIS_EVIDENCE_DIRECT_DOCUMENT`, `ALIS_EVIDENCE_PROJECT_REVISION` | Orchestrator | Defined, off by default, and currently without effect: no answer path reads them yet |
 
 Reserve both LAN addresses in DHCP, because the firewall and `target_url` depend on them.
+
+Qdrant runs with an open-file limit of 65,536 (`compute/containers/docker-compose.yml`). With the default limit, a node
+with many session collections stops being able to create new ones.
+
+## Office HTTPS
+
+Sign-in should not cross the office LAN in clear text. The front-end host can run a reverse proxy (Caddy, from
+`frontend/deploy/dell-stage/overlay/caddy/Caddyfile.office-https`) on its LAN address at :443, in front of the UI on
+127.0.0.1:5174, with a certificate from a private CA. The BFF and the compute node stay where they are. The CA's
+certificate is trusted on each office device; its private key never leaves the host. Allow :443 in the host firewall
+from the office subnet only, and once office devices have signed in over HTTPS, remove the LAN rule for :5174, so the
+plain-HTTP path is left on loopback. Certificates, keys and addresses are deployment data and stay out of this
+repository.
 
 ## Network paths
 

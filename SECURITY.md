@@ -11,6 +11,7 @@ The platform assists; it doesn't certify. Everything it produces starts `unverif
 | BFF to orchestrator (:8200) | Fail-closed bearer token on every endpoint, including `/health` and uploads, plus a firewall scoped to one host |
 | Platform to source files | Read-only OS mount plus `resolve_source_path` confinement |
 | Upload to the curated index | Separate per-session collections. Upload code can't name the curated one, and promotion is a manual, reviewed step |
+| Uploaded document to organization records | A request limited to the uploaded document gathers no organization records, and neither do checklist checks, checklist drafting or document markup. If a session's document can't be read, the answer fails closed and goes to review; it is never answered from other records instead |
 | Uploaded file to the orchestrator | Size cap, type allowlist checked by first bytes, confined spool path, and parsing in separate processes, so a malformed file can't take the service down |
 | Platform to internet | None by default. Web search isn't offered in the app; its route answers 503 unless `ALIS_WEBSEARCH_ENABLED=1` and the search airlock is installed on the host. The external-LLM airlock (`compute/airlock/`) is off too, with no endpoint configured |
 | BFF to external AI providers | Off unless `ALIS_AI_PROVIDERS_ENABLED=1`. A user stores their own key for an OpenAI-compatible endpoint; each message sent needs that request's consent. The provider's host must resolve only to public addresses, unless the deployment names it in `ALIS_AI_PROVIDER_PRIVATE_HOSTS`, so a user can't point the BFF at loopback, the office network or a link-local address. The request goes to the exact address that was checked, with the provider's name in the Host header and the TLS server name, so a DNS answer that changes in between can't redirect it. Redirects aren't followed. The audit log records the provider and model, never the key or the content |
@@ -52,8 +53,9 @@ before removing any broad sudo grant. Steps are in [INSTALLATION.md](INSTALLATIO
   unless `ALIS_DEBUG=1`, which is for local development.
 - The token and uploaded documents cross the wire in clear text on the LAN path. The host-scoped firewall limits who can reach
   the port, not who can observe the network.
-- User sign-in and session tokens also cross the office LAN in clear text until the HTTPS terminator in
-  `frontend/deploy/dell-stage/overlay/caddy/` is deployed. The UI's static server answers every response, proxied `/api`
+- User sign-in and session tokens also cross the office LAN in clear text over plain HTTP on :5174. A deployment can
+  serve the UI over HTTPS with the terminator in `frontend/deploy/dell-stage/overlay/caddy/` (see
+  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#office-https)); the plain-HTTP path stays open until its LAN firewall rule is removed. The UI's static server answers every response, proxied `/api`
   included, with `Access-Control-Allow-Origin: *`, so any origin can read its unauthenticated routes.
 - Session tokens are stored unhashed in the database (mode 0600). Expiry is checked on use and expired rows are removed at
   sign-in, so a token stays in the file until then.
@@ -61,7 +63,8 @@ before removing any broad sudo grant. Steps are in [INSTALLATION.md](INSTALLATIO
   `ALIS_AI_PROVIDER_PRIVATE_HOSTS` is trusted by name: it is neither checked nor pinned.
 - An MCP server that calls `setsid()` leaves the process group and survives the probe's cleanup. Containing that needs
   OS-level isolation (namespaces or cgroups), which the BFF doesn't apply.
-- No per-project authorization exists inside the curated index. Uploads, jobs, and flagged results are scoped to the user who made them. The admin sees every user's flagged results in the review queue, to oversee them, and can see and disable a user's connectors without seeing their secrets.
+- No per-project authorization exists inside the curated index. The project and revision identity code is installed, but
+  nothing enforces it and no entitlement policy is defined. Uploads, jobs, and flagged results are scoped to the user who made them. The admin sees every user's flagged results in the review queue, to oversee them, and can see and disable a user's connectors without seeing their secrets.
 - Per-user owner-scoping is implemented and covered by an automated two-user BFF TestClient suite. That is not complete multi-user or adversarial security acceptance. Redis write access can forge job provenance; provenance is a marker, not user authentication.
 - Uploaded files are parsed by PyMuPDF, pdfplumber, and ezdxf without an OS sandbox. Separate processes contain a crash, not a
   compromise. Treat uploads as coming from the organization's own staff.
