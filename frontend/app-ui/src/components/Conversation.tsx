@@ -58,8 +58,8 @@ export function Conversation() {
         {shown.map((u) => (
           <UploadCard key={u.key} upload={u} />
         ))}
-        {mode?.id === CHECKLIST_MODE && <ChecklistEntry />}
-        {mode?.id === PLAN_REVIEW_MODE && <PlanReviewEntry />}
+        {mode?.id === CHECKLIST_MODE && <ChecklistEntry collapsible />}
+        {mode?.id === PLAN_REVIEW_MODE && <PlanReviewEntry collapsible />}
         <div ref={endRef} />
       </div>
     </div>

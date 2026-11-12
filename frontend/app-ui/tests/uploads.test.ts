@@ -11,7 +11,7 @@ import {
 } from '../src/lib/uploads.ts'
 import {
   CHECKLIST_MODE, PLAN_REVIEW_MODE, checklistBlocker, checklistInstruction, chosenChecklist, conversationHasDocuments, keepsConversation,
-  readingDocuments, restoredModeId,
+  readingDocuments, restoredModeId, loadDismissedExamples, saveDismissedExamples, visibleChecklists, onlyExamples,
 } from '../src/lib/checklists.ts'
 
 function fakeXhr(status: number, body: string, mode: 'load' | 'error' = 'load') {
@@ -469,12 +469,53 @@ test('choosing the checklist capability keeps a conversation only if it has docu
   assert.equal(keepsConversation('research', [uploadMessage]), false)
 })
 
-test('a sole checklist is already chosen, several wait for a choice, and a stale choice is dropped', () => {
+test('a sole REAL checklist is already chosen; a lone example is never forced; several wait for a choice', () => {
   assert.equal(chosenChecklist([], null), null)
-  assert.equal(chosenChecklist([example], null), example)
+  // A lone EXAMPLE is NOT force-selected — the user can start without it (no undismissable example).
+  assert.equal(chosenChecklist([example], null), null)
+  // A lone REAL org checklist is still auto-chosen (convenience preserved).
+  assert.equal(chosenChecklist([own], null), own)
   assert.equal(chosenChecklist([own, example], null), null)
+  // Explicitly selecting the example by id still works — it's a choice, not a default.
   assert.equal(chosenChecklist([own, example], 'example'), example)
+  // A lone example explicitly selected by id is honored (explicit, not forced).
+  assert.equal(chosenChecklist([example], 'example'), example)
   assert.equal(chosenChecklist([own, example], 'removed'), null)
+})
+
+test('example dismissal is user-specific, persistent, role-isolated, and never hides a real checklist', () => {
+  // in-memory localStorage shim for the node test env
+  const store: Record<string, string> = {}
+  ;(globalThis as unknown as { localStorage: Storage }).localStorage = {
+    getItem: (k: string) => (k in store ? store[k] : null),
+    setItem: (k: string, v: string) => { store[k] = v },
+    removeItem: (k: string) => { delete store[k] },
+    clear: () => { for (const k of Object.keys(store)) delete store[k] },
+    key: () => null, length: 0,
+  } as unknown as Storage
+
+  // start with nothing dismissed
+  assert.deepEqual(loadDismissedExamples('alice'), [])
+  // dismiss the example for alice; it persists for alice only
+  saveDismissedExamples('alice', ['example'])
+  assert.deepEqual(loadDismissedExamples('alice'), ['example'])
+  assert.deepEqual(loadDismissedExamples('bob'), [], 'role isolation: bob is unaffected by alice’s dismissal')
+  // a null/absent user never reads or writes a dismissal
+  assert.deepEqual(loadDismissedExamples(null), [])
+
+  // visibleChecklists hides a dismissed EXAMPLE but never a real checklist
+  assert.deepEqual(visibleChecklists([own, example], ['example']).map((c) => c.checklist_id), ['own'])
+  assert.deepEqual(visibleChecklists([own, example], []).map((c) => c.checklist_id), ['own', 'example'])
+  assert.deepEqual(visibleChecklists([own], ['own']).map((c) => c.checklist_id), ['own'],
+    'a real checklist is never hidden even if its id is in the dismissed set')
+
+  // after dismissing the only example, the start-without-example state holds: no checklist is chosen
+  const visible = visibleChecklists([example], ['example'])
+  assert.equal(chosenChecklist(visible, null), null)
+  // onlyExamples drives the explicit "start without an example" affordance
+  assert.equal(onlyExamples([example]), true)
+  assert.equal(onlyExamples([own, example]), false)
+  assert.equal(onlyExamples([]), false)
 })
 
 test('run stays blocked until there is a checklist and fully read documents', () => {

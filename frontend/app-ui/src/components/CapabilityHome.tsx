@@ -9,11 +9,13 @@
 // general_assist is no longer a sidebar capability; it survives only as the
 // home's routing target, so a restored general-assist conversation also lands
 // on <Landing/> here.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useChat } from '../state/chat'
+import { useAuth } from '../state/auth'
 import { api } from '../api/client'
 import {
   CHECKLIST_MODE, PLAN_REVIEW_MODE, checklistBlocker, checklistInstruction, chosenChecklist, conversationHasDocuments, readingDocuments,
+  loadDismissedExamples, saveDismissedExamples, visibleChecklists, onlyExamples,
 } from '../lib/checklists'
 import { PLAN_REVIEW_MAX_SHEETS } from '../lib/plan-review'
 import type { ChecklistListing } from '../types'
@@ -115,13 +117,15 @@ function ExtractionEntry() {
 }
 
 // ── Plan Review — upload the plan, run the review; also shown at the foot of its conversation ──
-export function PlanReviewEntry() {
+export function PlanReviewEntry({ collapsible = false }: { collapsible?: boolean } = {}) {
   const { send, busy, messages, uploads, currentId, startUpload } = useChat()
   const inputRef = useRef<HTMLInputElement>(null)
   const [error, setError] = useState<string | null>(null)
   const hasDocuments = conversationHasDocuments(messages)
   const reading = readingDocuments(uploads, currentId)
   const blocker = !hasDocuments ? 'Upload the plan first.' : reading ? 'The plan is still being read.' : null
+  const collapse = useSetupCollapse(messages.length > 0)
+  const summary = blocker ?? 'Plan uploaded · ready to review'
 
   async function onFile(file: File) {
     setError(null)
@@ -132,7 +136,7 @@ export function PlanReviewEntry() {
     await startUpload(file)
   }
 
-  return (
+  const panel = (
     <div data-testid="plan-review-entry" className="w-full text-left flex flex-col gap-5">
       <HonestNote>
         Reads up to {PLAN_REVIEW_MAX_SHEETS} sheets and flags possible problems: counts that don't add up, notes that
@@ -165,17 +169,27 @@ export function PlanReviewEntry() {
       {error && <div role="alert" className="text-caption text-[#e6a8a8]">{error}</div>}
     </div>
   )
+
+  if (!collapsible) return panel
+  return (
+    <SetupDisclosure testid="plan-review-setup" label="Plan Review setup" summary={summary}
+      open={collapse.open} onToggle={collapse.toggle}>
+      {panel}
+    </SetupDisclosure>
+  )
 }
 
 // ── Checklist Drafting — choose a checklist, use the conversation's documents, run ──
 // Also shown at the foot of a conversation in this capability, to run one against what's been uploaded.
-export function ChecklistEntry() {
+export function ChecklistEntry({ collapsible = false }: { collapsible?: boolean } = {}) {
   const { send, busy, messages, uploads, currentId, startUpload, checklistId, setChecklistId } = useChat()
+  const { user } = useAuth()
   const inputRef = useRef<HTMLInputElement>(null)
   const [listing, setListing] = useState<ChecklistListing | null>(null)
   const [listError, setListError] = useState<string | null>(null)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [withNote, setWithNote] = useState(false)
+  const [dismissed, setDismissed] = useState<string[]>([])
 
   useEffect(() => {
     let current = true
@@ -185,11 +199,24 @@ export function ChecklistEntry() {
     return () => { current = false }
   }, [])
 
-  const list = listing?.checklists ?? []
+  // Per-user example dismissals, loaded when the account is known (role-isolated, persistent on this device).
+  useEffect(() => { setDismissed(loadDismissedExamples(user?.username)) }, [user?.username])
+
+  function dismissExample(id: string) {
+    const next = Array.from(new Set([...dismissed, id]))
+    setDismissed(next)
+    saveDismissedExamples(user?.username, next)
+    if (checklistId === id) setChecklistId(null)   // never leave a dismissed example selected
+  }
+
+  const allList = listing?.checklists ?? []
+  const list = visibleChecklists(allList, dismissed)   // a real checklist is never hidden; dismissed examples are
   const checklist = chosenChecklist(list, checklistId)
   const hasDocuments = conversationHasDocuments(messages)
   const reading = readingDocuments(uploads, currentId)
   const blocker = checklistBlocker({ checklist, hasDocuments, reading })
+  const collapse = useSetupCollapse(messages.length > 0)
+  const summary = `${checklist ? checklist.title : 'No checklist chosen'} · ${hasDocuments ? "using this conversation's documents" : 'no documents yet'}`
 
   async function onFile(file: File) {
     setUploadError(null)
@@ -209,7 +236,7 @@ export function ChecklistEntry() {
     })
   }
 
-  return (
+  const panel = (
     <div data-testid="checklist-entry" className="w-full text-left flex flex-col gap-5">
       <HonestNote>
         Finds what a checklist asks for in the documents' extracted sheets and fields, and reports anything it can't
@@ -226,28 +253,45 @@ export function ChecklistEntry() {
           {list.map((c) => {
             const on = c.checklist_id === checklist?.checklist_id
             return (
-              <button
-                key={c.checklist_id}
-                onClick={() => setChecklistId(c.checklist_id)}
-                aria-pressed={on}
-                className={`w-full text-left rounded-lg border px-4 py-3 transition-all duration-250 ease-glide focus-quiet
-                  ${on ? 'border-ink bg-surface' : 'border-line bg-paper-2/50 hover:bg-paper-2 hover:border-line-strong'}`}
-              >
-                <span className="flex items-center gap-2">
-                  <span className="text-[0.9rem] text-ink">{c.title}</span>
-                  {c.example && (
-                    <span className="label-caps text-ink-3 border border-line rounded-full px-2 py-0.5 !tracking-wide1">
-                      Example
-                    </span>
-                  )}
-                </span>
-                <span className="block mt-0.5 text-caption text-ink-3">
-                  {c.requirements} requirement{c.requirements === 1 ? '' : 's'}{c.description ? ` · ${c.description}` : ''}
-                </span>
-              </button>
+              <div key={c.checklist_id} className="flex items-stretch gap-2">
+                <button
+                  onClick={() => setChecklistId(c.checklist_id)}
+                  aria-pressed={on}
+                  className={`flex-1 text-left rounded-lg border px-4 py-3 transition-all duration-250 ease-glide focus-quiet
+                    ${on ? 'border-ink bg-surface' : 'border-line bg-paper-2/50 hover:bg-paper-2 hover:border-line-strong'}`}
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="text-[0.9rem] text-ink">{c.title}</span>
+                    {c.example && (
+                      <span className="label-caps text-ink-3 border border-line rounded-full px-2 py-0.5 !tracking-wide1">
+                        Example
+                      </span>
+                    )}
+                  </span>
+                  <span className="block mt-0.5 text-caption text-ink-3">
+                    {c.requirements} requirement{c.requirements === 1 ? '' : 's'}{c.description ? ` · ${c.description}` : ''}
+                  </span>
+                </button>
+                {c.example && (
+                  <button
+                    data-testid={`dismiss-example-${c.checklist_id}`}
+                    onClick={() => dismissExample(c.checklist_id)}
+                    aria-label={`Dismiss the ${c.title} example`}
+                    className="shrink-0 px-3 rounded-lg border border-line text-caption text-ink-3 hover:text-ink hover:border-line-strong transition-colors focus-quiet"
+                  >
+                    Dismiss
+                  </button>
+                )}
+              </div>
             )
           })}
         </div>
+        {listing && list.length > 0 && onlyExamples(list) && !checklist && (
+          <p className="mt-2 text-caption text-ink-3" data-testid="start-without-example">
+            These are examples, not your organization's checklists. You can start without one — upload documents and
+            use the other tools — or dismiss them.
+          </p>
+        )}
         {(listing?.errors?.length ?? 0) > 0 && (
           <p className="mt-2 text-caption text-ink-3">
             {listing?.errors?.length} checklist file{listing?.errors?.length === 1 ? '' : 's'} couldn't be loaded. The
@@ -303,6 +347,14 @@ export function ChecklistEntry() {
         {blocker && <span className="text-caption text-ink-3">{blocker}</span>}
       </div>
     </div>
+  )
+
+  if (!collapsible) return panel
+  return (
+    <SetupDisclosure testid="checklist-setup" label="Checklist Drafting setup" summary={summary}
+      open={collapse.open} onToggle={collapse.toggle}>
+      {panel}
+    </SetupDisclosure>
   )
 }
 
@@ -500,6 +552,51 @@ function ExampleEntry({ note, heading, examples }: { note?: string; heading: str
             </button>
           ))}
         </div>
+      </div>
+    </div>
+  )
+}
+
+// A collapsible setup panel for a capability shown at the FOOT of its conversation. When a workflow is
+// beginning (no messages yet) the full setup is open; once the conversation has turns it collapses to a
+// compact one-line summary so the newest answer stays readable, with an obvious, keyboard-operable control
+// to reopen it. Collapsing only hides the panel — the selected checklist, uploaded documents, and all
+// conversation state live in the shared store and are never touched.
+function useSetupCollapse(begun: boolean): { open: boolean; toggle: () => void } {
+  const [open, setOpen] = useState(!begun)
+  const touched = useRef(false)
+  useEffect(() => {
+    if (!touched.current) setOpen(!begun) // follow the conversation until the user decides for themselves
+  }, [begun])
+  return { open, toggle: () => { touched.current = true; setOpen((v) => !v) } }
+}
+
+function SetupDisclosure(
+  { label, summary, testid, open, onToggle, children }:
+  { label: string; summary: string; testid?: string; open: boolean; onToggle: () => void; children: React.ReactNode },
+) {
+  const panelId = useId()
+  return (
+    <div data-testid={testid} className="w-full text-left rounded-xl border border-line bg-paper-2/40">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        aria-controls={panelId}
+        data-testid={testid ? `${testid}-toggle` : undefined}
+        className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl hover:bg-paper-2/60 transition-colors focus-quiet"
+      >
+        <span className="flex flex-col min-w-0 text-left">
+          <span className="text-[0.9rem] text-ink">{label}</span>
+          {!open && <span className="mt-0.5 text-caption text-ink-3 truncate">{summary}</span>}
+        </span>
+        <span className="shrink-0 label-caps text-ink-3">
+          {open ? 'Hide setup' : 'Set up'}
+          <span aria-hidden className="ml-1 inline-block">{open ? '▲' : '▾'}</span>
+        </span>
+      </button>
+      <div id={panelId} hidden={!open} className="px-4 pb-4 pt-3 border-t border-line">
+        {children}
       </div>
     </div>
   )
