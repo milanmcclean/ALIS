@@ -56,36 +56,57 @@ def session_embed_fn(cfg: dict) -> Callable[[list], list]:
     return many if many else (lambda texts: [embedder.embed(t) for t in texts])
 
 
+class SessionUnavailable(Exception):
+    """The uploaded document's index could NOT be searched — its ingestion failed or is still pending, or
+    the per-session collection is missing. This is distinct from a search that succeeded and simply found
+    nothing: a caller must report "the uploaded document can't be accessed" and never (a) substitute
+    unrelated curated-corpus material as the evidentiary basis, nor (b) represent the failure as proof the
+    information is absent from the document."""
+
+
 class SessionRetriever:
     """Same .search() contract as the other retrievers, so every agent works unchanged.
 
     Session hits come first. A few curated hits follow as reference. Each passage's provenance has
     source_scope "session" or "curated", and the citation note differs between the two.
+
+    If the session search FAILS (the uploaded document is unavailable), this raises SessionUnavailable
+    rather than falling back to the curated corpus — a request scoped to an uploaded document must never be
+    answered from unrelated organizational documents. Curated hits are added only as separately-attributed
+    reference ALONGSIDE a session search that actually succeeded (including one that found nothing).
     """
 
-    def __init__(self, session_retriever, curated, *, curated_k: int = 3, on_search: Optional[Callable] = None):
+    def __init__(self, session_retriever, curated, *, curated_k: int = 3, on_search: Optional[Callable] = None,
+                 curated_reference: bool = True):
         self.session = session_retriever
         self.curated = curated
         self.curated_k = curated_k
         self.on_search = on_search
+        # curated_reference=False means the request is RESTRICTED to the uploaded document: no curated-corpus
+        # evidence is added even when a successful session search finds nothing (the capability reports the
+        # document does not establish the answer). True keeps curated hits as separately-attributed reference
+        # alongside a successful session search — for requests that explicitly allow organizational context.
+        self.curated_reference = curated_reference
 
     def search(self, query: str, k: int = 5, min_score: Optional[float] = None) -> list:
         if self.on_search:
             self.on_search()
         try:
             own = self.session.search(query, k=k, min_score=min_score)
-        except Exception as e:  # noqa: BLE001 — e.g. nothing indexed yet: answer from what exists, and log it
-            _log.warning("session search failed, using curated only: %r", e)
-            own = []
+        except Exception as e:  # noqa: BLE001 — the uploaded document is unavailable (ingest failed/pending)
+            # NEVER silently substitute the curated corpus for a document-scoped request. Signal the
+            # unavailable document distinctly, so the capability returns an actionable unavailable state.
+            _log.warning("session search unavailable (not substituting curated): %r", e)
+            raise SessionUnavailable(str(e)) from e
         reference = []
-        if self.curated is not None:
+        if self.curated is not None and self.curated_reference:
             reference = self.curated.search(query, k=self.curated_k)
             for p in reference:
                 p.value.provenance.source_scope = "curated"
         return own + reference
 
 
-def make_session_retriever(cfg: dict, session_id: str, curated) -> SessionRetriever:
+def make_session_retriever(cfg: dict, session_id: str, curated, *, curated_reference: bool = True) -> SessionRetriever:
     from training.rag.retrieval import QdrantRetriever
 
     from . import sessions
@@ -94,4 +115,5 @@ def make_session_retriever(cfg: dict, session_id: str, curated) -> SessionRetrie
     floor = float(cfg.get("rag_min_score", 0.0) if floor is None else floor)
     own = QdrantRetriever(store=session_store(cfg, session_id), embed_fn=session_embed_fn(cfg), min_score=floor)
     return SessionRetriever(own, curated, curated_k=int(limits["curated_reference_k"]),
-                            on_search=lambda: sessions.touch(cfg, session_id))
+                            on_search=lambda: sessions.touch(cfg, session_id),
+                            curated_reference=curated_reference)

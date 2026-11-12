@@ -85,7 +85,15 @@ class PlanReviewAgent(TaskAgent):
             job.progress = {"stage": "reviewing", "note": note}
             self._publish()
         progress(f"Checking {len(sheets)} sheet(s)")
-        result = plan.review(sheets, ask=ask or self._ask(), retriever=self.retriever, progress=progress)
+        from app.uploads.retrieval import SessionUnavailable
+        try:
+            result = plan.review(sheets, ask=ask or self._ask(), retriever=self.retriever, progress=progress)
+        except SessionUnavailable:
+            # The uploaded plan's session index couldn't be reached. Fail closed with an actionable message
+            # rather than 500 or reviewing against unrelated records.
+            return self._plain(job, "The uploaded plan couldn't be accessed for review — its processing may have "
+                                    "failed or is still in progress. Nothing was reviewed against other documents. "
+                                    "Re-upload or retry, then run the review again.", "plan_unavailable")
         limits = result["limits"] + ([f"Only the first {MAX_SHEETS} sheets were reviewed; {len(skipped)} more weren't."] if skipped else [])
         limits.append("Nothing here was checked against building codes. Notes from the firm's records are for comparison, not requirements.")
         findings = []

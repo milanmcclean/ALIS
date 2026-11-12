@@ -22,6 +22,7 @@ from app.agents.tasks import load_allowlisted, resolve as registry_resolve, syst
 
 from .queue import ClaimOwnershipLost, InMemoryJobQueue, make_queue
 from .admission import AdmissionCancelled, AdmissionTimeout
+from app.uploads.retrieval import SessionUnavailable
 
 from app.obs import get_logger
 _log = get_logger(__name__)
@@ -194,13 +195,21 @@ class Orchestrator:
             self.queue.update(job)
 
     # --- session grounding (uploads) ---
+    # Capabilities whose request is ABOUT a specific uploaded document: grounding is restricted to that
+    # document (no curated-corpus evidence leaks in even on a successful-but-empty search). Corpus Q&A and
+    # research still allow curated hits as separately-attributed reference. str-Enum members compare equal
+    # to these names, so this matches whether job.application is the enum or a plain capability string.
+    _DOCUMENT_RESTRICTED = {"checklist_check", "checklist_draft", "document_markup"}
+
     def _retriever_for(self, job: Job):
-        """A job in an upload session grounds against that session first, then the curated corpus."""
+        """A job in an upload session grounds against that session first, then the curated corpus — unless the
+        capability is restricted to the uploaded document, in which case no curated reference is added."""
         session_id = job.input.parameters.get("session_id")
         if not session_id or job.application == ApplicationType.document_ingest:
             return self.retriever
         from app.uploads.retrieval import make_session_retriever
-        return make_session_retriever(self.cfg, session_id, self.retriever)
+        restricted = job.application in self._DOCUMENT_RESTRICTED
+        return make_session_retriever(self.cfg, session_id, self.retriever, curated_reference=not restricted)
 
     def _note_session_coverage(self, job: Job, result) -> None:
         """An answer from a partly read document says so and goes to review, whether it's still being
@@ -379,6 +388,22 @@ class Orchestrator:
             job.log.append(f"error: {failure.code}")
             job.provenance_summary = failure.message
             _log.warning("job %s timed out", job.job_id)
+            self.failures += 1
+        except SessionUnavailable as e:
+            # Defense in depth. A session-scoped document whose index is unreachable must never fall through to
+            # the opaque internal_execution_failure (which reads to a user as a 500), and must never be answered
+            # from unrelated records. Each session-dependent capability returns an actionable needs-review result
+            # first (see knowledge_qa / general_assist / researcher / plan_review); this is the safety net for any
+            # session-dependent path not individually wrapped, so the outcome stays truthful and retryable.
+            failure = _failure(FailureCategory.dependency_unavailable, "document_unavailable",
+                               "The uploaded document for this request couldn't be accessed — its processing may have "
+                               "failed or is still in progress. Nothing was answered from other documents. Re-upload or "
+                               "retry, then run this again.", True)
+            job.status = JobStatus.failed
+            job.failure = failure
+            job.log.append(f"error: {failure.code}")
+            job.provenance_summary = failure.message
+            _log.warning("job %s document unavailable (not substituting other records): %r", job.job_id, e)
             self.failures += 1
         except Exception as e:  # noqa: BLE001 — orchestrator must never crash the loop
             failure = _failure(FailureCategory.internal_execution_failure, "internal_execution_failure",

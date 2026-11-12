@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from schemas.jobs import ApplicationType, Job
 
-from .base import TaskAgent, TaskResult, grounded_answer, not_found_message
+from .base import TaskAgent, TaskResult, grounded_answer, not_found_message, unavailable_message
 from .declare import named_agent
 
 
@@ -22,7 +22,18 @@ class KnowledgeQAAgent(TaskAgent):
         if not question.strip():
             return TaskResult(job.application, output="No question was asked.", requires_human_review=True,
                               provenance_summary="no question provided", detail="empty question")
-        g = grounded_answer(self.cfg, self.retriever, question)
+        from app.uploads.retrieval import SessionUnavailable
+        try:
+            g = grounded_answer(self.cfg, self.retriever, question)
+        except SessionUnavailable:
+            # The uploaded document this question is scoped to can't be reached — do not answer from the
+            # curated corpus and do not call it "not found" (which would imply the document lacks the answer).
+            return TaskResult(job.application,
+                              output={"answer": unavailable_message(), "sources": [], "citations": [], "searched": []},
+                              requires_human_review=True,
+                              provenance_summary="uploaded document unavailable — not answered from other documents",
+                              detail="document unavailable - flagged for review",
+                              log=["uploaded document unavailable: refused rather than substitute unrelated records"])
         if not g["found"]:
             # never fabricate: no grounding => say so
             return TaskResult(job.application,

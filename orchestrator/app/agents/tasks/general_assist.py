@@ -11,7 +11,7 @@ from schemas.jobs import Job
 
 from app.agents.core import solve as core_solve
 
-from .base import TaskAgent, TaskResult, answer_coverage, citations, not_found_message
+from .base import TaskAgent, TaskResult, answer_coverage, citations, not_found_message, unavailable_message
 from .declare import UIMode, capability
 from .knowledge_qa import KnowledgeQAAgent
 from .researcher_agent import ResearcherAgent
@@ -47,6 +47,15 @@ class GeneralAssistAgent(TaskAgent):
             return TaskResult(job.application, output="", requires_human_review=False,
                               provenance_summary="empty prompt", detail="noop")
         res = self.solve(prompt, cfg=self.cfg, retriever=self.retriever)
+        if res.document_unavailable:
+            return TaskResult(
+                application=job.application,
+                output={"answer": unavailable_message(), "sources": [], "citations": [], "searched": []},
+                requires_human_review=True,
+                provenance_summary="uploaded document unavailable — not answered from other documents",
+                detail="document unavailable - flagged for review",
+                log=["uploaded document unavailable: refused rather than substitute unrelated records"],
+            )
         if not res.passages:
             # RAG-first + never-fabricate: with NO grounding retrieved, REFUSE - do not free-associate
             # an ungrounded answer (e.g. an invented "10 ft" with sources=[]). With a populated index, corpus questions retrieve passages and this path answers grounded.

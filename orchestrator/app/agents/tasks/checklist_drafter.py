@@ -203,6 +203,15 @@ class ChecklistDrafterAgent(TaskAgent):
             _log.error("narrative failed for %s: %r", report.project_id, e, exc_info=True)
             report.notes.append(failed)
             return
+        if getattr(res, "document_unavailable", False):
+            # The uploaded document's index was unreachable for the optional cover note. The deterministic
+            # report above already stands (it reads the session's own parsed sheets, not the vector index),
+            # so say the cover note was skipped for that specific reason — never substitute other records' prose.
+            log.append("narrative draft SKIPPED: uploaded document unavailable (report unaffected)")
+            report.notes.append("A cover note was requested, but the uploaded document couldn't be accessed to "
+                                "draft one. The checklist results above are unaffected. Nothing was drafted from "
+                                "other documents.")
+            return
         if not (res.answer and res.answer.strip()):
             log.append("narrative draft returned EMPTY - not drafted")
             _log.warning("narrative empty for project %s", report.project_id)

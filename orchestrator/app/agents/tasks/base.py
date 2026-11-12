@@ -47,6 +47,15 @@ def not_found_message(session: bool = False) -> str:
             "Flagged for review: the answer may still be there, worded differently.")
 
 
+def unavailable_message() -> str:
+    """What the user reads when a request scoped to an uploaded document can't reach it — the document's
+    processing failed or is still in progress, or it can't currently be accessed. This is distinct from a
+    search that ran and found nothing; nothing is answered from other documents. Actionable: retry/re-upload."""
+    return ("The uploaded document for this request couldn't be accessed — its processing may have failed or is "
+            "still in progress. Nothing was answered from other documents. Re-upload or retry, then run this "
+            "again. Flagged for review.")
+
+
 def answer_coverage(text) -> str:
     """How an answer relates to its passages: "not_found", "partial", or "answered".
 

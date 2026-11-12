@@ -19,7 +19,7 @@ from app.agents.workflow import WorkflowTrace
 from training.rag.hybrid import query_terms, tokens
 
 from .base import (NOT_FOUND_MARKER, TaskAgent, TaskResult, answer_coverage, citations, grounded_answer,
-                   not_found_message)
+                   not_found_message, unavailable_message)
 from .declare import named_agent
 
 def _flat(text: str) -> str:
@@ -49,6 +49,25 @@ class ResearcherAgent(TaskAgent):
         self._job_updates = publish
 
     def handle(self, job: Job) -> TaskResult:
+        # Research grounds against the session's uploaded document first (corpus_search / source_compare /
+        # grounded_answer all go through the retriever). If that session index is unreachable, fail closed with
+        # an actionable, review-flagged result rather than silently researching the organization's other records
+        # or letting the exception become a generic job failure. A retry after the upload is fixed resumes the
+        # persisted workflow from its checkpoint.
+        from app.uploads.retrieval import SessionUnavailable
+        try:
+            return self._run_research(job)
+        except SessionUnavailable:
+            return TaskResult(
+                job.application,
+                output={"answer": unavailable_message(), "sources": [], "citations": [], "searched": [], "steps": []},
+                requires_human_review=True,
+                provenance_summary="uploaded document unavailable — research not run against other documents",
+                detail="document unavailable - flagged for review",
+                log=["uploaded document unavailable: refused rather than research unrelated records"],
+            )
+
+    def _run_research(self, job: Job) -> TaskResult:
         question = job.input.instruction or ""
         session = bool(job.input.parameters.get("session_id"))
         log: list = []
