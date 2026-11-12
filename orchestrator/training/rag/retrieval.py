@@ -113,25 +113,46 @@ class QdrantRetriever:
         self._index: Optional[LexicalIndex] = None
         self._index_ids: dict = {}
         self._index_count = -1
+        self._index_sig = None
         self._index_checked = 0.0
         self._index_lock = threading.Lock()
 
+    def _mutation_aware(self) -> bool:
+        """Whether to use the content-aware invalidation signal (default-off flag). Never let the flag lookup
+        break retrieval — any failure falls back to the legacy count-only signal."""
+        try:
+            from app.evidence.config import flag
+            return flag(getattr(self, "cfg", None), "lexical_mutation_aware")
+        except Exception:  # noqa: BLE001 — invalidation policy must not crash a search
+            return False
+
     def _lexical_index(self) -> Optional[LexicalIndex]:
-        """The lexical index, rebuilt when the collection's size changes. Stale entries can't reach an answer,
-        because search re-reads every candidate from the store."""
+        """The lexical index, rebuilt when the collection changes. The legacy signal is the point count; with
+        the mutation-aware flag on, it is a CONTENT signature (id + text + scope metadata over every point),
+        which also catches same-count mutations — content replaced in place, a point swapped, or revision/scope
+        metadata changed. Stale entries still can't reach an answer, because search re-reads every candidate
+        from the store, but the correct candidates are now selected after such a mutation."""
         if not hasattr(self.store, "all_payloads"):
             return None
         with self._index_lock:
             now = time.monotonic()
             if self._index is None or now - self._index_checked >= LEXICAL_INDEX_TTL_S:
                 self._index_checked = now
-                count = self.store.count()
-                if count != self._index_count:
+                if self._mutation_aware():
                     points = self.store.all_payloads()
+                    from app.evidence.lexical_cache import content_signature
+                    sig = ("content", len(points), content_signature(points))
+                else:
+                    points = None
+                    sig = ("count", self.store.count())
+                if sig != self._index_sig:
+                    if points is None:
+                        points = self.store.all_payloads()
                     self._index = LexicalIndex(Doc(pid, p.get("text") or "", p.get("source_relpath") or p.get("source") or "")
                                                for pid, p in points)
                     self._index_ids = {pid: i for i, (pid, _) in enumerate(points)}
-                    self._index_count = count
+                    self._index_sig = sig
+                    self._index_count = len(points)
             return self._index
 
     def project_terms(self, query: str) -> set:

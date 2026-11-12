@@ -60,6 +60,19 @@ class Executor(Agent):
                               "nothing else. If they say anything that bears on it, however partial or low-level, such "
                               "as a schedule or a list of fixtures, report that instead.")
 
+        # Off by default: for a ranking/aggregation step over a parseable uploaded budget table, the
+        # PROGRAM computes the answer and hands the model an authoritative COMPUTED block to state verbatim, so
+        # the numbers never depend on the model's arithmetic over a prose table. No-op unless the flag is on and
+        # the step both asks for a ranking/total AND parses to a table.
+        aug = None
+        try:
+            from app.evidence.integrate import deterministic_augment
+            aug = deterministic_augment(self.cfg, task, passages)
+        except Exception as e:  # noqa: BLE001 — the deterministic aid must never break a normal step
+            _log.warning("deterministic table augmentation skipped: %r", e)
+        if aug is not None:
+            grounding += aug.block
+
         prompt = (f"Carry out this step and return only its result.\n\nSTEP: {task}{grounding}")
         try:
             res = self.llm.complete_meta(
@@ -92,14 +105,36 @@ class Executor(Agent):
             )
 
         completed = bool(res.text.strip())
+        review = not completed
+        note = "executed step" if completed else "empty result"
+        verification = VerificationState.unverified if completed else VerificationState.flagged
+        # Off by default: mechanically check the model stated the program-computed ranking/total. A
+        # deviation does not silently ship — it flags the result for human review with the reason.
+        if aug is not None and getattr(aug, "refused", False):
+            # The engine refused to compute over an unreliable table (incomplete/ambiguous/unattributable). This
+            # is the deterministic-tables safeguard itself, so it flags the result unsupported regardless of the
+            # separate contract flag — never silently approve a global calculation over a table it couldn't read.
+            review = True
+            verification = VerificationState.flagged
+            note = f"deterministic ranking REFUSED (unsupported): {aug.reason}; flagged for human review"
+            _log.warning("executor deterministic ranking refused: %s", aug.reason)
+        elif aug is not None:
+            try:
+                from app.evidence.integrate import verify_answer
+                ok, why = verify_answer(self.cfg, aug, res.text)
+                if not ok:
+                    review = True
+                    verification = VerificationState.flagged
+                    note = f"deterministic-table check FAILED: {why}; computed result attached, answer flagged"
+                    _log.warning("executor deterministic verification failed: %s", why)
+                elif why == "" and completed:
+                    note = "executed step (deterministic table result verified)"
+            except Exception as e:  # noqa: BLE001 — verification must never crash a step
+                _log.warning("deterministic verification skipped: %r", e)
         return AgentResult(
             output=res.text,
-            provenance=self._prov(
-                method=ExtractionMethod.generated,
-                confidence=0.6 if completed else 0.0,
-                note="executed step" if completed else "empty result",
-                verification=VerificationState.unverified if completed else VerificationState.flagged,
-            ),
-            requires_human_review=not completed,
+            provenance=self._prov(method=ExtractionMethod.generated,
+                                  confidence=0.6 if completed else 0.0, note=note, verification=verification),
+            requires_human_review=review,
             detail="ok" if completed else "empty",
         )
