@@ -11,7 +11,8 @@ import { sessionAwareError } from '../lib/request'
 import { useUi } from '../state/ui'
 import type { ConnectorType } from '../types'
 import { AiProviders } from './AiProviders'
-import { CloseIcon, PlugIcon } from './icons'
+import { Modal } from './Modal'
+import { PlugIcon } from './icons'
 
 function blankForm(type = '') {
   return { type, name: '', url: '', workstation: '', scopes: '' }
@@ -60,21 +61,9 @@ export function ConnectorsModal() {
   if (!connectorsOpen) return null
 
   return (
-    <div ref={box} data-testid="connectors-modal" role="dialog" aria-modal="true" aria-label="Connectors" className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[10vh]">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px] animate-fade-in" onClick={closeConnectors} />
-      <div className="relative w-full max-w-[640px] max-h-[80vh] overflow-y-auto animate-settle">
-        <ConnectorsPanel />
-        <button
-          onClick={closeConnectors}
-          title="Close"
-          aria-label="Close connectors"
-          className="absolute top-4 right-4 z-20 w-7 h-7 rounded-md flex items-center justify-center
-                     text-ink-3 hover:text-ink hover:bg-surface/70 transition-colors duration-250 ease-glide focus-quiet"
-        >
-          <CloseIcon />
-        </button>
-      </div>
-    </div>
+    <Modal boxRef={box} testid="connectors-modal" label="Connectors" maxW="max-w-[640px]" closeLabel="Close connectors" onClose={closeConnectors}>
+      <ConnectorsPanel />
+    </Modal>
   )
 }
 

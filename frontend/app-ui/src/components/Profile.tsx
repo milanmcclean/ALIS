@@ -4,7 +4,7 @@ import { sessionAwareError } from '../lib/request'
 import { useAuth } from '../state/auth'
 import { useUi } from '../state/ui'
 import type { AccountRequest } from '../types'
-import { CloseIcon } from './icons'
+import { Modal } from './Modal'
 
 const FOCUSABLE = 'button, [href], input, textarea, select, [tabindex]:not([tabindex="-1"])'
 
@@ -62,21 +62,9 @@ export function ProfileModal() {
   if (!profileOpen) return null
 
   return (
-    <div ref={box} data-testid="profile-modal" role="dialog" aria-modal="true" aria-label="Account" className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[12vh]">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px] animate-fade-in" onClick={closeProfile} />
-      <div className="relative w-full max-w-[520px] max-h-[80vh] overflow-y-auto animate-settle">
-        <ProfilePanel />
-        <button
-          onClick={closeProfile}
-          title="Close"
-          aria-label="Close account"
-          className="absolute top-4 right-4 z-20 w-7 h-7 rounded-md flex items-center justify-center
-                     text-ink-3 hover:text-ink hover:bg-surface/70 transition-colors duration-250 ease-glide focus-quiet"
-        >
-          <CloseIcon />
-        </button>
-      </div>
-    </div>
+    <Modal boxRef={box} testid="profile-modal" label="Account" maxW="max-w-[520px]" rounded="rounded-lg" closeLabel="Close account" onClose={closeProfile}>
+      <ProfilePanel />
+    </Modal>
   )
 }
 

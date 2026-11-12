@@ -137,6 +137,7 @@ run frontend/app-ui main_bundle_has_no_console sh -c '! grep -rqiE "api/admin|Ad
   run frontend/app-ui integration_browser npm run test:integration
 run frontend/app-ui composer_browser npm run test:composer-ui
 run frontend/app-ui surfaces_browser npm run test:surfaces-ui
+run frontend/app-ui modal_browser npm run test:modal-ui
 
 if [ "$LIVE" = 1 ]; then
   echo "== live (owner-gated; refuses production Redis db heuristics)"

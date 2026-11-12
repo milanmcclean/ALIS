@@ -4,7 +4,7 @@ import { sessionAwareError } from '../lib/request'
 import { useChat } from '../state/chat'
 import { useUi } from '../state/ui'
 import type { ReviewItem } from '../types'
-import { CloseIcon } from './icons'
+import { Modal } from './Modal'
 
 const FOCUSABLE = 'button, [href], input, textarea, select, [tabindex]:not([tabindex="-1"])'
 
@@ -47,21 +47,9 @@ export function ReviewQueueModal() {
   if (!reviewOpen) return null
 
   return (
-    <div ref={box} data-testid="review-queue-modal" role="dialog" aria-modal="true" aria-label="Review queue" className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[12vh]">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px] animate-fade-in" onClick={closeReview} />
-      <div className="relative w-full max-w-[660px] max-h-[80vh] overflow-y-auto animate-settle">
-        <ReviewQueuePanel />
-        <button
-          onClick={closeReview}
-          title="Close"
-          aria-label="Close review queue"
-          className="absolute top-4 right-4 z-20 w-7 h-7 rounded-md flex items-center justify-center
-                     text-ink-3 hover:text-ink hover:bg-surface/70 transition-colors duration-250 ease-glide focus-quiet"
-        >
-          <CloseIcon />
-        </button>
-      </div>
-    </div>
+    <Modal boxRef={box} testid="review-queue-modal" label="Review queue" maxW="max-w-[660px]" closeLabel="Close review queue" onClose={closeReview}>
+      <ReviewQueuePanel />
+    </Modal>
   )
 }
 

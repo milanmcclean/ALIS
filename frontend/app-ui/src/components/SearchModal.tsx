@@ -5,7 +5,7 @@
 import { useEffect, useRef } from 'react'
 import { useUi } from '../state/ui'
 import { FindYourWork } from './FindYourWork'
-import { CloseIcon } from './icons'
+import { Modal } from './Modal'
 
 export function SearchModal() {
   const { searchOpen, closeSearch } = useUi()
@@ -38,20 +38,8 @@ export function SearchModal() {
   if (!searchOpen) return null
 
   return (
-    <div ref={box} data-testid="search-modal" role="dialog" aria-modal="true" aria-label="Find across your work" className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[12vh]">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px] animate-fade-in" onClick={closeSearch} />
-      <div className="relative w-full max-w-[660px] animate-settle">
-        <FindYourWork />
-        <button
-          onClick={closeSearch}
-          title="Close"
-          aria-label="Close search"
-          className="absolute top-4 right-4 z-20 w-7 h-7 rounded-md flex items-center justify-center
-                     text-ink-3 hover:text-ink hover:bg-surface/70 transition-colors duration-250 ease-glide focus-quiet"
-        >
-          <CloseIcon />
-        </button>
-      </div>
-    </div>
+    <Modal boxRef={box} testid="search-modal" label="Find across your work" maxW="max-w-[660px]" closeLabel="Close search" onClose={closeSearch}>
+      <FindYourWork />
+    </Modal>
   )
 }

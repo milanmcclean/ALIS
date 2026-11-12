@@ -17,6 +17,7 @@
     "test:integration": "node tests/integration.browser.mjs",
     "test:composer-ui": "node tests/composer.browser.mjs",
     "test:surfaces-ui": "node tests/surfaces.browser.mjs",
+    "test:modal-ui": "node tests/modal-scroll.browser.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"
