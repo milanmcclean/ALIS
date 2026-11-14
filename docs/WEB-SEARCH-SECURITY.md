@@ -1,6 +1,6 @@
 # Safe Web Search: security design and build status
 
-The implementation lives in `compute/search_airlock/`. **The app doesn't offer it:** the BFF's route still runs the placeholder provider, so the UI no longer shows a web-search panel. Standing up SearXNG and wiring the route to it is the remaining work.
+Web Search is an intended product capability, in development. The implementation lives in `compute/search_airlock/`. **The app doesn't offer it yet:** the BFF's `/api/websearch` route answers 503 unless `ALIS_WEBSEARCH_ENABLED=1` and the airlock is installed on the host, and even then it runs the placeholder provider, which returns canned text and makes no outbound request. The UI's search components (`WebSearchPanel.tsx`, `WebSearchTrigger.tsx`) exist but aren't mounted. Standing up SearXNG, wiring the route to it and offering it in the UI is the remaining work.
 
 ## Backend: self-hosted SearXNG
 The backend is **self-hosted SearXNG on the compute node**: free, and **zero third-party query disclosure**
@@ -12,7 +12,7 @@ airlock + nftables firewall**, not an egress bypass. Two egress contexts:
 - **SearXNG → public web** — public-only (`PublicEgressGuard` + `searxng-egress-firewall.nft`):
   cannot reach loopback/RFC1918/link-local/IPv6-ULA/tailnet 100.64-10/internal ports.
 Implementation: `compute/search_airlock/searxng.py` (+ `searxng/` config, `searxng-egress-firewall.nft`).
-Negatives proven: `test_searxng.py` **35/35** (folded into spark_dryrun → 97/97 search checks).
+The negatives are covered by `compute/search_airlock/test_searxng.py` and the other airlock suites, all run by `./build.sh`; `scripts/spark_dryrun.py` also folds them into its search checks.
 Live SearXNG stand-up + the OS firewall = **deployment** (see `searxng/README.md`). OFF by default.
 The `placeholder` provider remains as a seam for a third-party snippet API, but the active backend is
 `provider: searxng`.
