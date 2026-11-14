@@ -2,6 +2,18 @@
 
 How a sheet becomes structured values and searchable text, and how the curated index stays curated. The default field extractors target one example document class, sheets with title blocks. Other classes can add label patterns through `config/extraction_labels.local.yaml`, and the text and OCR paths don't depend on them.
 
+## Parse stack
+
+| Stage | Component | Behavior |
+|---|---|---|
+| Text layer | PyMuPDF, with a pdfplumber cross-check | Used when a page has at least 15 characters |
+| Blind-page detection | `extract.py`, `extract_worker.py` | Low text plus a raster image or at least 50 vector paths routes to vision, so text-as-curves pages aren't dropped |
+| OCR | Nemotron-Parse v1.1, `vision.py` | Renders up to 6000 px and reads the whole page, edge strips, and a near-native corner crop, because a downscaled full page loses small text |
+| Vision alternative | Qwen3-VL 32B | Selected by `vision_backend: qwen3vl` |
+| Field extraction | Label patterns in `extract.py` | Header fields, areas, and callouts over text or OCR. A field is set only on a real match. A deployment can add patterns through `config/extraction_labels.local.yaml` |
+| DXF | ezdxf, `app/uploads/dxf.py` | Per layout: stated units, extents, layer and type counts, positioned text, dimensions, block inserts with attributes, closed polyline areas and perimeters, and line, arc, and circle totals by layer. See [DXF](#dxf) |
+| DWG | Spooled, reported unread | No converter is installed on the compute node. Convert to DXF or PDF first. The ODA File Converter is the intended step, and it isn't wired in |
+
 ## Reading a sheet
 
 The same steps serve `document_read` (`app/parser/extract.py`) and uploads (`app/uploads/`).

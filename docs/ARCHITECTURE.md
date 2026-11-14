@@ -5,7 +5,7 @@ ALIS has two deployable components, each self-contained because they ship to sep
 | Component | Runs on | Purpose |
 |---|---|---|
 | `orchestrator/` | ARM64 compute node (NVIDIA DGX Spark) | Job orchestration, parser, agents, retrieval, model serving config |
-| `frontend/` | x86-64 Windows PC with WSL2 | React UI, BFF, user accounts, admin console, planned DWG conversion point |
+| `frontend/` | x86-64 Windows PC with WSL2 | React UI, BFF, user accounts, admin console, opt-in external providers and MCP connector probe; the planned DWG conversion point |
 | `frontend/app-ui/src-tauri/` | Each user's Windows PC | Thin native window onto the served UI; bundles no UI |
 
 Both components carry their own copy of the shared core (`schemas/`, `config/loader.py`, the parser), listed in
@@ -59,7 +59,8 @@ Native shell or browser
   -> app/server/main.py (:8200): token check, rate limit
   -> app/orchestrator: deterministic control flow, picks a retriever (session + curated, or curated)
   -> app/agents/tasks/registry: picks the task agent
-       checklist_drafter | document_reader | document_ingest | document_markup | rendering_refiner | general_assist
+       general_assist | system_info | plan_review | checklist_drafter | document_reader | document_ingest
+       | document_markup (contract stub) | rendering_refiner (not stood up)
   -> core solve(): Reasoner -> Researcher (RAG) -> Executor
        LLMClient -> resolve_tier(cfg, tier) -> OpenAI-compatible endpoint
   -> document_reader: extract_document_set() -> vector text first, blind pages to vision
