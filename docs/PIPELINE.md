@@ -2,6 +2,17 @@
 
 Two layers: a general **core** that does the thinking, and thin **task agents** that frame a job and delegate to it. The orchestrator never calls a model itself. Its control flow is deterministic: pick the agent, pick the retriever, run, record the status.
 
+ALIS is an **LLM-assisted, deterministically orchestrated multi-agent pipeline**. Models read, plan and write; code decides what runs, in what order, against which data. No model chooses a tool, opens a connection or widens what a request may read.
+
+## Why the control is deterministic
+
+- **Security and data-access boundaries.** The retriever a job gets, whether it may gather organization records, and whether anything may leave the network are fixed by code before any model runs. A prompt, including text injected through an uploaded document, can't change them.
+- **Mathematical correctness.** With the evidence checks on, rankings and totals over a table are computed by the program and checked against the stated total; the model only states them, and a contradiction is flagged ([below](#evidence-checks)).
+- **Reproducible execution.** The same job takes the same route, and each step's kind, tier and status are recorded in the result.
+- **Auditable source evidence.** Every value carries its provenance, and review decisions are bound to a hash of the bytes reviewed.
+
+This is a deliberate trade: the pipeline gives up open-ended tool use by the model in exchange for boundaries that hold regardless of what the model generates. A capability that needs a model to act on the outside world would reopen the threat model in [WEB-SEARCH-SECURITY.md](WEB-SEARCH-SECURITY.md#architecture-why-it-stays-sealed).
+
 ## The core (`app/agents/core/`)
 
 `solve(goal)` runs a plan through three agents. A result goes to review if any step was unverified, flagged, or ungrounded.
@@ -13,6 +24,8 @@ Two layers: a general **core** that does the thinking, and thin **task agents** 
 | **Executor** | Produces a step's output from the passages it was given | Ship a truncated or empty answer as finished. Both are flagged |
 
 `LLMClient` enforces two rules for all of them: reasoning models get a sufficient token floor, and leaked `<think>` monologue is stripped.
+
+Every extracted or retrieved value is a `ProvenancedValue`: the value plus method, confidence, source, and a verification state that starts `unverified`. Only a person changes that state.
 
 ## Task agents (`app/agents/tasks/`)
 
@@ -45,8 +58,8 @@ A checklist goes further: while any of a session's files is still being read it 
 
 ## Evidence checks
 
-`app/evidence/` holds deterministic checks the answer path can use, each behind its own flag, all off by default
-([DEPLOYMENT.md](DEPLOYMENT.md#configuration-points)):
+`app/evidence/` holds deterministic checks the answer path can use, each behind its own flag, all off by default in this source
+([DEPLOYMENT.md](DEPLOYMENT.md#configuration-points) maps each to its environment variable, such as `ALIS_EVIDENCE_TABLES`; [VALIDATION.md](../VALIDATION.md#evidence-by-feature) records which the deployment has turned on):
 
 | Flag | Effect |
 |---|---|

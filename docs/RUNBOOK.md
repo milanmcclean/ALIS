@@ -117,7 +117,7 @@ rehearse before it is needed, not as a claim about the production backups.
 ## The queue runner
 
 The background queue runner is off in the installed release and stays off. It executes at least once, so an
-interruption can run a job's side effects twice ([README, known limitations](../README.md#known-limitations)). The
+interruption can run a job's side effects twice ([known limitations](LIMITATIONS.md#jobs-and-recovery)). The
 service refuses to start it on a request alone: `queue_runner_enabled: true` or `ALIS_QUEUE_RUNNER_ENABLED=1` without
 `queue_runner_ack: "reviewed"` or `ALIS_QUEUE_RUNNER_ACK=reviewed` logs one `ALERT queue runner` line at start, leaves the
 runner off and reports the reason on `/health` under `queue_runner.enforced`.

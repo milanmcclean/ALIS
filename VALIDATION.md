@@ -11,8 +11,29 @@ the repository.
 | Health verified | Yes, at installation | Yes, at each installation, and again each time the compute release changed |
 | Automated tests | `./build.sh --qualify` passes in CI | The same run |
 | Hardware and model qualified | **G1–G5 passed** on 2026-11-10, G1 on release `73425a2` and G2–G5 on release `3923f1e`, each once, on synthetic inputs. The lower vLLM memory setting once proposed was measured on 2026-11-11 (G6) and is unsupported; 0.75 stays the only setting that serves | The Windows shell is not qualified |
-| Production-ready | **Not claimed.** The gates show each model and path works once on the node; the limits in the [README](README.md#known-limitations) still apply | The same |
+| Production-ready | **Not claimed.** The gates show each model and path works once on the node; the limits in [docs/LIMITATIONS.md](docs/LIMITATIONS.md) still apply | The same |
 | Public-facing ready | **No** | **No** |
+
+## Verification by component
+
+| Component | Status |
+|---|---|
+| Orchestrator, parser, agents, retrieval | Prior hardware commissioning with real models and a real document set. Offline `./build.sh` covers parser, agents, and retrieval. Gates G1–G5 have since passed on the installed releases, each once |
+| Ingestion, OCR, embedding, grounded query | Prior throwaway-copy run on the target hardware, with the curated index proven unchanged by digest. Not a current OCR-job or embedding-job pass |
+| Browser to BFF to orchestrator | Prior tunnel run through the front-end host's UI and BFF: sign-in, capabilities, plan review, model switching, and the admin console. Automated BFF two-user owner-scoping exists; that is not complete multi-user security acceptance |
+| Security negatives | Automated, with a real server and real HTTP where it matters |
+| Compute node deployment | **Installed:** release `156b30b` with the model unload endpoint (2026-11-11) and the source-isolation, evidence and answer-path changes (2026-11-12) applied in place, one orchestrator, background runner disabled. At each installation, health checks passed, the job dispatcher was serving, and the Redis queues, job records and curated collection were unchanged; G1–G5 passed on the releases before it, whose runtime it keeps ([below](#production-installation)) |
+| Front-end host deployment | **Installed** on the target WSL2/Ubuntu 26.04 host, on the existing account database, which was migrated in place. At installation, the UI and the UI API answered health checks, the SQLite integrity check passed, and existing accounts and data were kept. The UI API reaches the installed compute node with its service token. Session expiry, the connector and provider back end and the corrected UI were installed on 2026-11-11, and two UI updates on 2026-11-12. **Not yet validated** over the office LAN or end to end |
+| Native shell | Installer builds; **not yet verified** on a client workstation |
+| Windows scripts | The LAN script's mirrored networking and boot task have run on the target; the result is **not yet validated from a second PC**. The install launcher, portproxy path, and client scripts have **never yet run** |
+| Web-search airlock | Pipeline tested. **Not offered in the app:** the route answers 503 unless enabled, and when enabled it still runs a placeholder provider, so the UI doesn't show it |
+| Output quality | **Not yet judged by a domain reviewer** on the current model tier |
+| Uploaded-document answers | **Installed and in use** (2026-11-12): an unreadable uploaded document fails closed, a document-only request gathers no organization records, list and "what isn't specified" questions see the whole document, and a missing specification gets an "examined, not specified" reply. Tested offline over the real retrievers; one real-model check per change on the compute node |
+| Evidence modules | **Three enabled** in the deployment (2026-11-12): deterministic table ranking and totals, the evidence contract, and mutation-aware lexical invalidation. All are off by default in this source. Direct-document answers and project/revision authorization are installed but **not active**. Unit and integration suites; one real-model budget check on the compute node ([below](#evidence-by-feature)) |
+| Model load and unload, connectors, external providers | **Mostly simulated.** Admin load/unload ran against a stub node and a simulated model server; on the compute node, the node API loaded and unloaded two real models, but not yet from the console. The MCP transport ran against disposable servers, and no deployment has one configured. Providers ran against a local mock, never a real provider account ([below](#evidence-by-feature)) |
+| Job queue, cancel, crash recovery | HTTP jobs have one owner each, are reconciled, and are never re-run automatically ([job lifecycle](docs/ARCHITECTURE.md#job-lifecycle)). Tested with real processes, killed workers, Redis stalls and concurrent submissions. The queue runner's claim-generation fencing is tested separately: the previous live-claim stall duplicate (LEASE-1), upload-strand, and claim-strand cases pass. The runner remains off, as installed. All of this ran on disposable Redis; production jobs are not part of the installation evidence |
+| Hardware/model gates G1–G5 | **All five passed** on 2026-11-10, each once, on synthetic inputs ([below](#hardware-and-model-gates-g1g6)): G1 a Qwen3 30B answer grounded in the index, with citations; G2 a Qwen3-VL read of a synthetic title block; G3 Nemotron-Parse OCR of a synthetic PDF through the upload path; G4 embedding a disposable corpus and searching it; G5 Nemotron 120B started on vLLM at the documented memory setting and answered once. Chat models are not implied resident; vLLM is not part of the installed application's routing, and the lower memory setting once proposed for it was measured on 2026-11-11 and refused by vLLM, so 0.75 stays the only supported setting (G6) |
+| Multi-step research mode, checklist drafting through the queue | **Not recorded** here against the production models. Offline suites cover both; a queued checklist-drafting job hasn't run end to end in production |
 
 ## Evidence by feature
 
@@ -238,7 +259,7 @@ documentation.
   answers on loopback only and the UI only on the office subnet; the schema routes on `:8200` are off; the token files and
   the database are owner-only; the service token is compared in constant time and its rotation procedure is documented.
 - Open: TLS is not yet terminated at the front-end, so sign-in and session tokens cross the office network in clear text
-  ([SECURITY.md](SECURITY.md#known-gaps)); sessions don't expire; the compute node's service account still holds the broad
+  ([SECURITY.md](SECURITY.md#unresolved-risks)); sessions don't expire; the compute node's service account still holds the broad
   sudo grant that [INSTALLATION.md](INSTALLATION.md#8-rotate-the-token-and-reduce-privilege) says to replace, and its units
   run without systemd hardening; SSH still accepts passwords on both hosts; operating-system updates are pending on both
   hosts; the web search route fails with a server error on the front-end.
