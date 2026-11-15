@@ -88,6 +88,11 @@ export function Message({ message }: { message: Msg }) {
   const content = assistantDisplayContent(message)
   const retryHint = failureRetryHint(message)
   const failure = parseJobFailure(message.meta?.failure)
+  // Announce EVERY failed answer to assistive tech, not only the ones that carry a structured failure object:
+  // a submission-time outage or an older BFF's plain "Job failed." has no structured failure, yet it replaces
+  // the aria-live PendingLine with a silent plain <div>, so a screen-reader user was never told the request
+  // failed. Key the alert off the failed status itself.
+  const isFailed = message.status === 'failed' || message.meta?.status === 'failed'
   const task = parseTaskProgress(message.task ?? message.meta?.raw)
 
   return (
@@ -108,7 +113,7 @@ export function Message({ message }: { message: Msg }) {
         />
       ) : (
         <>
-          <div className="text-ink text-body whitespace-pre-wrap" role={failure ? 'alert' : undefined}>{content}</div>
+          <div className="text-ink text-body whitespace-pre-wrap" role={(failure || isFailed) ? 'alert' : undefined}>{content}</div>
           {retryHint && (
             <div className="mt-2 flex flex-wrap items-center gap-3">
               <p className="text-caption text-ink-3">{retryHint}</p>

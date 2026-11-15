@@ -85,7 +85,19 @@ def validate_public_config(config: dict) -> dict:
             address = None
         if address is not None and (address.is_loopback or address.is_link_local or address.is_multicast or address.is_unspecified):
             _bad("Connector URL cannot use a loopback, link-local, multicast, or unspecified address.")
+        # Private/LAN addresses are INTENTIONALLY allowed: a connector targets a workstation MCP server on the
+        # office network (e.g. http://desk-pc:9000). But a few hostnames are never a workstation and only ever a
+        # request-forgery target — the BFF's own host, or a cloud instance-metadata service — so refuse those by
+        # name at the record boundary too. (The connect-time transport, when built, must still resolve-and-pin
+        # every address per the deployment's egress policy; see _vet in ai_providers.py.)
+        hostname = (parsed.hostname or "").lower().rstrip(".")
+        if hostname == "localhost" or hostname.endswith(".localhost") or hostname in _FORBIDDEN_HOSTS:
+            _bad("Connector URL cannot target localhost or a cloud metadata host.")
     return out
+
+
+# Hostnames that are never a legitimate workstation connector and only ever an SSRF target.
+_FORBIDDEN_HOSTS = {"metadata", "metadata.google.internal", "instance-data", "metadata.goog"}
 
 
 def public_legacy_config(config) -> dict:

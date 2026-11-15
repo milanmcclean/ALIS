@@ -464,7 +464,7 @@ function RenderingEntry() {
               value={refinement}
               onChange={(e) => setRefinement(e.target.value)}
               data-testid="refinement-type"
-              className="h-9 px-3 rounded-md bg-paper-2 border border-line text-caption text-ink focus-quiet"
+              className="h-9 pl-3 pr-9 rounded-md bg-paper-2 border border-line text-caption text-ink focus-quiet select-field"
             >
               <option value="photoreal">Photoreal</option>
               <option value="relight">Relight</option>

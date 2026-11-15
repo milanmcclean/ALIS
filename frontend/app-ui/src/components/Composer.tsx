@@ -54,7 +54,7 @@ export function Composer() {
       }
       setNotice(docs.some((f) => isStoredUnreadUpload(f.name)) ? UPLOAD_STORED_UNREAD : null)
       setUploading(true)
-      let last: { conversationId: string; firstSheet: Promise<void> } | null = null
+      let last: { conversationId: string; firstSheet: Promise<boolean> } | null = null
       for (const f of docs) last = (await startUpload(f)) ?? last
       setUploading(false)
       if (!last) return // the card says why; the question and files stay here to try again
@@ -62,7 +62,15 @@ export function Composer() {
       if (v) {
         setText('')
         setNotice(`Queued until the first sheet is readable: ${v}`)
-        await last.firstSheet
+        const ready = await last.firstSheet
+        if (!ready) {
+          // The document never produced a readable sheet (failed/unreadable/lost touch — the upload card says
+          // why). Do NOT answer the question grounded on a session whose document did not index; keep the
+          // question so the user can retry or ask without the document.
+          setText(v)
+          setNotice('The attached document couldn’t be read, so your question wasn’t sent. Retry, or send it without the document.')
+          return
+        }
         while (latest.current.busy) await new Promise((r) => setTimeout(r, 400))
         setNotice(null)
         await latest.current.send(v, undefined, undefined, last.conversationId)

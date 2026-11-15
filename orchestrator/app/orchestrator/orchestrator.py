@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Callable, Optional
 from dataclasses import asdict, is_dataclass
+from collections import OrderedDict
 from enum import Enum
 import threading
 
@@ -56,6 +57,25 @@ class _StructuredFailure(Exception):
         super().__init__(failure.code)
 
 
+class _BoundedResults(OrderedDict):
+    """In-process result cache in front of the durable store. Bounded (insertion-ordered eviction) so a
+    long-lived orchestrator process does not retain EVERY job's full TaskResult for its whole lifetime — plan
+    reports and DocumentSet dumps are large, and on a memory-budgeted box that steady growth eats the free-memory
+    headroom model admission depends on. Durable Redis results already expire (result_retention_s); an evicted
+    entry is simply a cache miss that get_result reloads from the durable store, so bounding is behaviour-safe."""
+
+    def __init__(self, maxsize: int):
+        super().__init__()
+        self._maxsize = max(1, int(maxsize))
+
+    def __setitem__(self, key, value):
+        if key in self:
+            super().__delitem__(key)
+        super().__setitem__(key, value)
+        while len(self) > self._maxsize:
+            super().__delitem__(next(iter(self)))
+
+
 class Orchestrator:
     def __init__(self, cfg: dict, queue=None, resolve: Callable = registry_resolve,
                  retriever: Optional[Retriever] = None):
@@ -63,7 +83,7 @@ class Orchestrator:
         self.queue = queue or make_queue(cfg)
         self.resolve = resolve
         self.retriever = retriever
-        self._results: dict[str, object] = {}
+        self._results: dict[str, object] = _BoundedResults(int(cfg.get("result_cache_max", 512)))
         self.failures = 0
         load_allowlisted(cfg)  # the config's agent_modules; a module that won't load is reported, not fatal
         self.last_job: Optional[tuple] = None
@@ -208,14 +228,20 @@ class Orchestrator:
         if not session_id or job.application == ApplicationType.document_ingest:
             return self.retriever
         from app.uploads.retrieval import make_session_retriever
-        from app.query_scope import document_only_request
-        # Restricted to the uploaded document when the capability is inherently document-scoped OR the user's
+        from app.query_scope import document_coverage_intent, document_only_request
+        # Restricted to the uploaded document when the capability is inherently document-scoped, OR the user's
         # request EXPLICITLY excludes other projects / the curated corpus ("using only the uploaded …", "do not
-        # use other projects or organizational reference documents"). curated_reference=False means no curated
-        # passage is ever gathered — the boundary is enforced before retrieval, not by asking the model to ignore
-        # curated evidence after it has already entered the context and the citations.
+        # use other projects or organizational reference documents"), OR the request is a WHOLE-DOCUMENT coverage
+        # question (enumerate the document's systems/quantities, or check whether an exact model is specified in
+        # it): those are questions ABOUT the uploaded document, where a "not specified" conclusion must rest on
+        # the document itself, so an other-project curated passage naming that item would be a wrong answer.
+        # A plain "summarize the uploaded document" is NOT coverage-intent and keeps legitimate, separately
+        # attributed reference. curated_reference=False means no curated passage is ever gathered — the boundary
+        # is enforced before retrieval, not by asking the model to ignore curated evidence it has already seen.
+        instruction = job.input.instruction or ""
         restricted = (job.application in self._DOCUMENT_RESTRICTED
-                      or document_only_request(job.input.instruction or ""))
+                      or document_only_request(instruction)
+                      or document_coverage_intent(instruction) is not None)
         return make_session_retriever(self.cfg, session_id, self.retriever, curated_reference=not restricted)
 
     def _note_session_coverage(self, job: Job, result) -> None:

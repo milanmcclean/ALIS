@@ -10,6 +10,7 @@ from schemas.common import ModelTier
 from schemas.jobs import Job
 
 from app.agents.core import solve as core_solve
+from app.query_scope import document_coverage_intent
 
 from .base import (TaskAgent, TaskResult, answer_coverage, citations, examined_document_answer,
                    not_found_message, unavailable_message)
@@ -74,7 +75,8 @@ class GeneralAssistAgent(TaskAgent):
             session_id = job.input.parameters.get("session_id")
             # Examined the uploaded document but the requested detail is absent -> say so precisely, citing only
             # the uploaded document, rather than the generic retrieval-failure message.
-            examined = examined_document_answer(self.cfg, session_id, res.passages, res.answer)
+            examined = examined_document_answer(self.cfg, session_id, res.passages, res.answer,
+                                                whole_document=document_coverage_intent(prompt) is not None)
             if examined:
                 return TaskResult(
                     application=job.application, output=examined, requires_human_review=True,

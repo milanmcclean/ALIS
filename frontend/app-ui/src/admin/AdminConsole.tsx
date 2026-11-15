@@ -785,7 +785,7 @@ function Sel(props: { label: string; value: string; onChange: (v: string) => voi
     <label className="flex flex-col gap-1.5">
       <span className="label-caps">{props.label}</span>
       <select value={props.value} onChange={(e) => props.onChange(e.target.value)} data-testid={props.testid}
-        className="h-10 px-2 rounded-md bg-paper border border-line text-[0.85rem] text-ink outline-none focus-quiet max-w-[190px]">
+        className="h-10 pl-3 pr-9 rounded-md bg-paper border border-line text-[0.85rem] text-ink outline-none focus-quiet max-w-[190px] select-field">
         {props.allowEmpty !== false && <option value="">All</option>}
         {props.options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>

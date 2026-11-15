@@ -46,22 +46,47 @@ def _value_column(table: CanonicalTable) -> str:
     return "high" if "high" in table.columns else ("amount" if "amount" in table.columns else table.columns[-1])
 
 
-def table_from_passages(passages: list, *, source_doc: str = "uploaded document") -> Optional[CanonicalTable]:
-    """Parse a budget/cost table from the UPLOADED (session-scoped) passages only. Tries the columnar Low/High
-    shape first, then a currency-labeled list. Returns None if nothing parses to >=2 rows."""
-    session_texts = [p.value.value or "" for p in passages
-                     if getattr(p.value.provenance, "source_scope", None) == "session"]
-    text = "\n".join(session_texts) if session_texts else "\n".join(p.value.value or "" for p in passages)
-    page = next((getattr(p.value.provenance, "source_page", None) for p in passages
-                 if getattr(p.value.provenance, "source_scope", None) == "session"), None)
+def _parse_candidates(text: str, page, source_doc: str) -> list:
+    """Every parseable (>=2 row) table from one text, columnar Low/High first then currency-labeled list."""
+    out = []
     for parser in (parse_columnar_budget, extract_currency_rows):
         try:
             t = parser(text, source_doc=source_doc, page=page)
         except Exception:
             continue
         if len(t.rows) >= 2:
-            return t
-    return None
+            out.append(t)
+    return out
+
+
+def table_from_passages(passages: list, *, source_doc: str = "uploaded document") -> Optional[CanonicalTable]:
+    """Parse the budget/cost table from the UPLOADED (session-scoped) passages.
+
+    A ranking/total must come from THE budget table, not a join of every retrieved page: when top-k retrieval
+    returns a questionnaire/narrative page ALONGSIDE the budget page, joining them makes the single-value
+    questionnaire rows outnumber the budget's Low/High rows and the parser (correctly) marks the combined table
+    incomplete — so the engine would refuse a ranking it could compute from the budget page alone. So parse EACH
+    session passage on its own (plus the joined text as a fallback) and pick the best candidate: a COMPLETE table
+    is preferred, then one that carries a source-stated total, then more rows. This never loosens the
+    completeness guard — if no passage yields a complete budget table, the best-effort candidate is still marked
+    incomplete and the engine stays fail-closed (refuses rather than guessing)."""
+    session = [(getattr(p.value.provenance, "source_page", None), p.value.value or "") for p in passages
+               if getattr(p.value.provenance, "source_scope", None) == "session"]
+    if not session:
+        session = [(getattr(p.value.provenance, "source_page", None), p.value.value or "") for p in passages]
+    candidates: list = []
+    for page, text in session:
+        candidates += _parse_candidates(text, page, source_doc)
+    # joined-text fallback (for a budget table that genuinely spans more than one chunk)
+    joined = "\n".join(t for _, t in session)
+    joined_page = next((pg for pg, _ in session if pg is not None), None)
+    candidates += _parse_candidates(joined, joined_page, source_doc)
+    if not candidates:
+        return None
+    # best = complete first, then source-stated total, then most rows (stable: first-seen wins ties -> per-passage
+    # before the joined fallback). The engine's own completeness guard still refuses an incomplete winner.
+    return max(candidates, key=lambda t: (1 if t.complete else 0,
+                                          1 if t.stated_total is not None else 0, len(t.rows)))
 
 
 class Augment:
@@ -149,4 +174,25 @@ def verify_answer(cfg: dict, aug: Augment, model_text: str) -> tuple:
     if missing:
         return False, f"answer is missing computed item(s): {missing}"
     ordered = all(anchors[i] < anchors[i + 1] for i in range(len(anchors) - 1))
-    return (ordered, "" if ordered else "answer lists the computed items out of the computed order")
+    if not ordered:
+        return False, "answer lists the computed items out of the computed order"
+
+    # Pairing: presence + order are not enough — the model could keep the labels in order yet swap the dollar
+    # figures between them (every value still appears somewhere). The computed block prints "<label> — $<value>",
+    # so for each row, the FIRST computed value that appears after that row's label must be the row's OWN value;
+    # if a different row's value appears first, the figures were swapped. Numbers are compared as whole tokens by
+    # normalized integer value, so a smaller value is never found inside a larger one (50,000 vs 250,000) and a
+    # trailing sentence period/comma does not defeat the match.
+    toks = [(m.start(), m.group().replace(",", ""))
+            for m in re.finditer(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?", text)]
+    norm_values = [str(row[1]) for row in aug.calc.result]
+    value_set = set(norm_values)
+    for i, row in enumerate(aug.calc.result):
+        lp = text.find(row[0])
+        if lp < 0:
+            continue  # label absent (matched by value only) — label-adjacency cannot be checked
+        nearest = next((val for pos, val in toks if pos > lp and val in value_set), None)
+        if nearest is not None and nearest != norm_values[i]:
+            return False, (f"answer states {row[0]!r} with a different computed figure "
+                           f"(${int(nearest):,} instead of its computed ${row[1]:,}) — figures swapped between labels")
+    return True, ""

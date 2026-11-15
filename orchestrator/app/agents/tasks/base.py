@@ -87,7 +87,8 @@ def _describe_pages(pages: list) -> str:
     return (f"page {seen[0]}" if len(seen) == 1 else "pages " + ", ".join(str(p) for p in seen))
 
 
-def examined_document_answer(cfg: dict, session_id, passages: list, model_text) -> Optional[dict]:
+def examined_document_answer(cfg: dict, session_id, passages: list, model_text, *,
+                             whole_document: bool = False) -> Optional[dict]:
     """When an uploaded document WAS examined but the requested detail is absent, build a precise
     negative-answer payload instead of the generic retrieval-failure message. It (a) names the examined
     document, (b) states the detail is not specified in it, (c) is calibrated by how much of the document
@@ -112,7 +113,11 @@ def examined_document_answer(cfg: dict, session_id, passages: list, model_text) 
         total = None
     distinct_pages = sorted({p for p in pages_seen if isinstance(p, int)})
     where = _describe_pages(distinct_pages)
-    if total and len(distinct_pages) >= int(total):
+    # "Examined in full" may be claimed ONLY when the retrieval actually scanned the whole document (a
+    # coverage-intent question routed to document_passages). Top-k retrieval can touch >= sheets_total distinct
+    # pages via one chunk each while leaving most chunks unread, so "in full" off a top-k miss would turn a
+    # retrieval gap into a confident false "not specified" — the exact fail-closed error to avoid.
+    if whole_document and total and len(distinct_pages) >= int(total):
         scope = f"The uploaded document ({doc}) was examined in full"
     elif where:
         scope = f"The uploaded document ({doc}) was examined ({where}" + (f" of {total}" if total else "") + ")"

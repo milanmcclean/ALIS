@@ -306,7 +306,14 @@ def parse_columnar_budget(text: str, *, source_doc: str, page: Optional[int] = N
         if not nums:
             continue                                 # section/column header
         if _TOTAL_LABEL.search(label):
-            stated_total = (max(nums) if high_is_second else min(nums)) if nums else stated_total
+            # The stated total's HIGH value is taken POSITIONALLY from the high column — the same rule the data
+            # rows use (below) — never by min()/max() over the values. A High-first table (High header before
+            # Low) puts the high total in the FIRST position; picking min() there grabbed the LOW total and made
+            # every percentage read against the wrong (smaller) denominator (>100%).
+            if len(nums) >= 2:
+                stated_total = nums[1] if high_is_second else nums[0]
+            elif nums:
+                stated_total = nums[0]
             continue
         if len(nums) != 2:
             excluded += 1

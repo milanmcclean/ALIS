@@ -38,7 +38,7 @@ interface ChatCtx {
   // document uploads run beside the chat: a user can ask questions while sheets are still being read
   uploads: ActiveUpload[]
   // resolves when the file is spooled on the compute node; firstSheet resolves when any of it is searchable
-  startUpload: (file: File) => Promise<{ conversationId: string; firstSheet: Promise<void> } | null>
+  startUpload: (file: File) => Promise<{ conversationId: string; firstSheet: Promise<boolean> } | null>
   dismissUpload: (key: string) => void
   // Recents actions (per-user, persisted)
   starConversation: (cid: string, starred: boolean) => Promise<void>
@@ -135,7 +135,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   // Follow an upload's job until it finishes, publishing each sheet as it's read.
   const watchUpload = useCallback(
-    async (key: string, jobId: string, conversationId: string, onFirstSheet: () => void) => {
+    async (key: string, jobId: string, conversationId: string, onFirstSheet: (ready: boolean) => void) => {
       if (watching.current.has(jobId)) return
       watching.current.add(jobId)
       let failures = 0
@@ -148,7 +148,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             failures = 0
             status = s.status
             patchUpload(key, { progress: s.progress })
-            if ((s.progress?.sheets_indexed ?? 0) > 0) onFirstSheet()
+            if ((s.progress?.sheets_indexed ?? 0) > 0) onFirstSheet(true)  // a sheet is actually readable now
             if (TERMINAL.includes(s.status)) break
           } catch {
             failures += 1
@@ -180,7 +180,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
         await refreshConversations()
       } finally {
-        onFirstSheet()
+        // Release any composer waiting on the first sheet so it never hangs. Pass ready=false: this fires on
+        // every terminal exit (incl. failure/abandon/lost-touch). If a sheet HAD indexed, onFirstSheet(true) was
+        // already called and the promise resolved true (resolve is once-only), so a real upload still reports
+        // ready; only an upload that never produced a readable sheet resolves false, and the composer then does
+        // not send the question grounded on a document that failed to index.
+        onFirstSheet(false)
         watching.current.delete(jobId)
       }
     },
@@ -207,8 +212,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           setMessages((now) => mergeFresh(fresh.messages, now))
         }
         await refreshConversations()
-        let release = () => {}
-        const firstSheet = new Promise<void>((r) => { release = r })
+        let release: (ready: boolean) => void = () => {}
+        const firstSheet = new Promise<boolean>((r) => { release = r })
         void watchUpload(key, ack.job_id, ack.conversation_id, release)
         return { conversationId: ack.conversation_id, firstSheet }
       } catch (e) {
@@ -322,6 +327,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         watchingJobs.current.delete(jobId)
         sendingConvs.current.delete(conversationId)
         sendingConvs.current.delete('new')
+        // Release the composer lock on EVERY exit from the watcher — including the give-up returns above (8
+        // consecutive poll failures, or the poll window elapsing with a non-terminal status). Those paths used
+        // to skip setBusy(false), leaving `busy` stuck true and the composer permanently disabled for this
+        // conversation until the user navigated away or reloaded. Guarded by currentRef so a background
+        // conversation's watcher never re-enables the composer the user is now typing in elsewhere.
+        if (currentRef.current === conversationId) setBusy(false)
       }
     },
     [patchPending, refreshConversations],

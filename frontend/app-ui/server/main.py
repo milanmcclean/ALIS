@@ -1357,6 +1357,40 @@ def cancel_job(job_id: str, user: dict = Depends(current_user)) -> dict:
         raise HTTPException(502, "orchestrator unavailable; cancellation was not confirmed") from None
 
 
+# A terminal result can legitimately carry output=None: the orchestrator deliberately REFUSED the request
+# (e.g. a document_read outside the read-only source root) and flagged it for review. That is a permanent,
+# real result — not the transient "artifact missing" state (retention expired / corrupt) that warrants a
+# 503 retry. Distinguish them by a terminal detail or the review flag. An access-denied provenance can also
+# embed the denied path and the source_root, so it is replaced with a path-free summary before it is returned
+# or persisted — a refusal must never disclose a protected filesystem path.
+_SAFE_REFUSAL_MESSAGE = {
+    "source_access_denied": "That document is outside this workspace's permitted source location, so it was "
+                            "refused. Only documents inside the shared corpus can be read. Flagged for review.",
+    "missing file": "No document was provided to read. Flagged for review.",
+}
+
+
+def _is_review_refusal(status, inner, res) -> bool:
+    """A terminal result with no output that is a deliberate refusal / review, not a missing artifact."""
+    if status not in ("completed", "needs_review") or not isinstance(inner, dict):
+        return False
+    if inner.get("output") is not None:
+        return False
+    return bool((inner.get("detail") or "").strip()) or bool(res.get("requires_human_review"))
+
+
+def _sanitize_refusal(res: dict, inner: dict):
+    """(path-safe envelope, path-safe user message) for a review-required refusal. An access-denied
+    provenance may carry the denied path and the source_root, so it is dropped for a canned summary."""
+    detail = (inner.get("detail") or "").strip()
+    message = _SAFE_REFUSAL_MESSAGE.get(detail) or "The request was refused and flagged for review."
+    if detail == "source_access_denied":
+        safe = "SOURCE ACCESS DENIED: the requested document is outside the permitted source location."
+        inner = {**inner, "provenance_summary": safe, "log": []}
+        res = {**res, "result": inner, "provenance_summary": safe}
+    return res, message
+
+
 @app.get("/api/jobs/{job_id}/result")
 def job_result(job_id: str, user: dict = Depends(current_user)) -> dict:
     """Ownership first. An orchestrator outage is 502, never an uncaught ConnectionError."""
@@ -1366,15 +1400,23 @@ def job_result(job_id: str, user: dict = Depends(current_user)) -> dict:
     # A terminal status without its durable artifact is not a successful result. This can
     # happen after the orchestrator's bounded Redis retention expires or after a corrupt
     # result is rejected during recovery. Never turn that state into HTTP 200/output=null.
-    if status in ("completed", "needs_review") and not isinstance(res.get("result"), dict):
+    inner0 = res.get("result") if isinstance(res.get("result"), dict) else None
+    if status in ("completed", "needs_review") and inner0 is None:
         raise HTTPException(503, "The job completed, but its result is temporarily unavailable. Retry or rerun it.")
-    if status in ("completed", "needs_review") and res.get("result", {}).get("output") is None:
+    # A deliberate refusal (output=None WITH a terminal detail or the review flag) is a permanent result,
+    # not a transient outage: return it structured (path-sanitised) instead of a misleading 503 retry.
+    review_refusal = _is_review_refusal(status, inner0, res)
+    if status in ("completed", "needs_review") and inner0.get("output") is None and not review_refusal:
         raise HTTPException(503, "The job completed, but its output is unavailable. Retry or rerun it.")
+    refusal_message = None
+    if review_refusal:
+        res, refusal_message = _sanitize_refusal(res, inner0)
     # persist the assistant message once, when the job first reaches a terminal state
     if not job["saved"] and status in ("completed", "needs_review", "failed"):
         inner = res.get("result") or {}
         failure = res.get("failure") if isinstance(res.get("failure"), dict) else None
-        content = (_derive_content(inner) if status != "failed"
+        content = (refusal_message if refusal_message is not None
+                   else _derive_content(inner) if status != "failed"
                    else (failure.get("message") if failure else (inner.get("detail") or "Job failed.")))
         meta = {
             "job_id": job_id,

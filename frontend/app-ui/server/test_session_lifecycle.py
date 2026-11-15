@@ -44,13 +44,18 @@ def check(label: str, ok: bool, detail: str = "") -> None:
         FAILED.append(label)
 
 
+# session rows are keyed by the token's SHA-256 digest, never the plaintext token. These helpers
+# simulate time / probe rows by writing the session row directly, so they must address it by the same
+# digest the store uses (store_mod._token_key); the plaintext token is only ever a bearer credential.
 def set_times(token: str, created: float, last: float) -> None:
-    S.db.execute("UPDATE sessions SET created_at = ?, last_seen = ? WHERE token = ?", (created, last, token))
+    S.db.execute("UPDATE sessions SET created_at = ?, last_seen = ? WHERE token = ?",
+                 (created, last, store_mod._token_key(token)))
     S.db.commit()
 
 
 def row_exists(token: str) -> bool:
-    return S.db.execute("SELECT 1 FROM sessions WHERE token = ?", (token,)).fetchone() is not None
+    return S.db.execute("SELECT 1 FROM sessions WHERE token = ?",
+                        (store_mod._token_key(token),)).fetchone() is not None
 
 
 uid = S.create_user("sess-user", PW, email="sess@example.test")
@@ -78,7 +83,8 @@ t_slide = S.create_session(uid)
 now = store_mod._now()
 set_times(t_slide, created=now - 1000, last=now - 300)
 assert S.user_for_token(t_slide) is not None
-new_last = S.db.execute("SELECT last_seen FROM sessions WHERE token = ?", (t_slide,)).fetchone()["last_seen"]
+new_last = S.db.execute("SELECT last_seen FROM sessions WHERE token = ?",
+                        (store_mod._token_key(t_slide),)).fetchone()["last_seen"]
 check("sliding renewal advances last_seen", new_last > now - 10, f"last_seen={new_last:.0f} now={now:.0f}")
 
 # 5. User-wide revocation deletes every session for that user, and no one else's.
@@ -112,7 +118,7 @@ check("http me is 401 after logout-all", client.get("/api/auth/me", headers=auth
 # 7b. Migration survival: a pre-migration row (last_seen NULL) still resolves (treated as created_at)
 #     and is not falsely expired — existing sessions survive the additive migration.
 t_old = S.create_session(uid)
-S.db.execute("UPDATE sessions SET last_seen = NULL WHERE token = ?", (t_old,))
+S.db.execute("UPDATE sessions SET last_seen = NULL WHERE token = ?", (store_mod._token_key(t_old),))
 S.db.commit()
 check("a pre-migration session (NULL last_seen) still resolves", bool(S.user_for_token(t_old)))
 

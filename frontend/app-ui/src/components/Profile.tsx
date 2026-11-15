@@ -102,7 +102,7 @@ function ProfilePanel() {
   }
 
   return (
-    <div data-testid="profile-panel" className="rounded-lg border border-line bg-paper-2 px-6 py-6">
+    <div data-testid="profile-panel" className="rounded-lg border border-line bg-paper-2 px-6 py-6 overflow-y-auto max-h-[80vh] modal-scroll">
       <div className="label-caps mb-4">Account</div>
       <div className="text-[0.95rem] text-ink">{user?.display_name}</div>
       <div className="text-caption text-ink-2 mt-1">{user?.username}</div>

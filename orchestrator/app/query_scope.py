@@ -55,14 +55,32 @@ _RANK_CUE = re.compile(
 )
 
 # Explicit restriction of the evidence to the uploaded document / exclusion of other projects & the corpus.
+# Covers the explicit-restriction phrasings a user actually types. Each alternative is a clear restriction
+# signal, so broadening never trips a plain "summarize the uploaded document" or a comparison request (which
+# must keep legitimate, separately-attributed organization reference). Word order is not assumed: the
+# only/alone/exclusively qualifier is matched on EITHER side of the document noun.
 _DOC_ONLY = re.compile(
     r"\busing only\b[^.?!]{0,48}\b(uploaded|document|rom|file|pdf|page)\b"
-    r"|\b(only|solely|exclusively)\b[^.?!]{0,40}\b(uploaded|this)\b[^.?!]{0,20}\b(document|doc|file|rom|upload|pdf)\b"
+    r"|\b(only|solely|exclusively)\b[^.?!]{0,40}\b(uploaded|attached|this)\b[^.?!]{0,20}\b(document|doc|file|rom|upload|pdf)\b"
     r"|\bfrom the uploaded\b"
     r"|\b(in|within) the uploaded\b[^.?!]{0,20}\b(document|rom|file|pdf)\b[^.?!]{0,20}\bonly\b"
     r"|\bdo ?n[o']?t use\b[^.?!]{0,70}\b(other project|other projects|organization|organisation|organizational|"
     r"organisational|reference document|reference documents|curated|knowledge ?base|corpus|kb)\b"
-    r"|\bno (?:other|another) project",
+    r"|\bno (?:other|another) project"
+    # a document noun qualified by only/alone/exclusively/solely AFTER it ("this document alone", "the ROM only")
+    r"|\b(uploaded|attached|this|that|the|my|our)\b[^.?!]{0,16}\b(document|doc|file|rom|pdf|upload|attachment)\b"
+    r"[^.?!]{0,24}\b(only|alone|exclusively|solely)\b"
+    # explicit restriction verbs: "restrict/confine ... to <the uploaded document>"
+    r"|\b(restrict|confine)\b[^.?!]{0,40}\bto\b[^.?!]{0,24}\b(this|that|the|uploaded|attached|my|our)\b"
+    r"[^.?!]{0,16}\b(document|doc|file|rom|pdf|upload|attachment)\b"
+    # "just/strictly/purely from|using <the uploaded document>"
+    r"|\b(just|strictly|purely|simply)\b[^.?!]{0,16}\b(from|using|with|per)\b[^.?!]{0,24}"
+    r"\b(uploaded|attached|document|doc|file|rom|pdf|upload|attachment)\b"
+    # broadened corpus/other-project exclusion verbs ("ignore the knowledge base", "without referencing other projects")
+    r"|\b(ignore|exclude|skip|avoid|disregard|without (?:using|referencing|consulting|considering)|"
+    r"do ?n[o']?t (?:use|consult|reference|include|consider|rely on))\b[^.?!]{0,40}\b(other project|other projects|"
+    r"organization|organisation|organizational|organisational|reference document|reference documents|curated|"
+    r"knowledge ?base|corpus|kb)\b",
     re.I,
 )
 

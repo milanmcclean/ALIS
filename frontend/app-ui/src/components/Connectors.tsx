@@ -133,7 +133,7 @@ function ConnectorsPanel() {
   const selectedType = types.find((t) => t.id === form.type)
 
   return (
-    <div data-testid="connectors-panel" className="relative rounded-xl border border-line bg-paper overflow-hidden">
+    <div data-testid="connectors-panel" className="relative rounded-xl border border-line bg-paper overflow-y-auto max-h-[80vh] modal-scroll">
       <div className="p-7">
         <div className="flex items-center gap-3 border-b border-line pb-4 pr-8">
           <span className="text-ink-3"><PlugIcon size={20} /></span>
@@ -212,7 +212,7 @@ function ConnectorsPanel() {
                   value={form.type}
                   onChange={(e) => setForm({ ...form, type: e.target.value })}
                   data-testid="connector-type"
-                  className="h-10 px-2 rounded-md bg-paper-2 border border-line text-[0.9rem] text-ink outline-none focus-quiet"
+                  className="h-10 pl-3 pr-9 rounded-md bg-paper-2 border border-line text-[0.9rem] text-ink outline-none focus-quiet select-field"
                 >
                   {types.map((t) => (
                     <option key={t.id} value={t.id}>{t.label}</option>

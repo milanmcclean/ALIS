@@ -119,9 +119,15 @@ def _write_parts(cfg: dict, session_id: str, parts: dict) -> None:
 
 
 def save_document_set(cfg: dict, session_id: str, upload_id: str, document_set: DocumentSet, unread: list) -> bool:
-    """Save one upload's set, without raw text. False if the session or upload has since been discarded:
-    a late write can't bring it back. `unread` lists {sheet, note} for the sheets that weren't read."""
+    """Save one upload's set. The raw per-sheet text is kept OUT of the stored ``document_set`` (so the merged
+    set that ``documents()`` builds stays lean) but is preserved in a compact side-map ``sheet_texts`` keyed by
+    1-based sheet index. Plan review reads that map (via ``upload_texts``) to get the OCR'd text of image-only
+    sheets — without it, a scanned plan's rule checks run on an empty text layer and silently flag nothing.
+    False if the session or upload has since been discarded: a late write can't bring it back. ``unread`` lists
+    {sheet, note} for the sheets that weren't read."""
+    sheet_texts = {str(n): s.raw_text for n, s in enumerate(document_set.sheets, 1) if s.raw_text}
     part = {"document_set": document_set.model_dump(mode="json", exclude={"sheets": {"__all__": {"raw_text"}}}),
+            "sheet_texts": sheet_texts,
             "unread": unread}
     with _lock:
         rec = read(cfg, session_id)
@@ -164,6 +170,20 @@ def upload_texts(cfg: dict, session_id: str) -> dict:
         parts = _read_parts(cfg, session_id)
     out: dict = {}
     for upload_id, part in parts.items():
+        # Preferred: the compact side-map written by save_document_set (keys are JSON strings -> int).
+        sheet_texts = part.get("sheet_texts")
+        if sheet_texts:
+            page_map = {}
+            for k, v in sheet_texts.items():
+                try:
+                    if v:
+                        page_map[int(k)] = v
+                except (TypeError, ValueError):
+                    continue
+            if page_map:
+                out[upload_id] = page_map
+            continue
+        # Backward-compat: an older part may still carry raw_text inside the stored document_set.
         try:
             doc_set = DocumentSet.model_validate(part["document_set"])
         except (KeyError, TypeError, ValueError):
@@ -252,9 +272,16 @@ def sweep(cfg: dict, now: Optional[float] = None) -> list:
         except Exception:  # noqa: BLE001 — a stray directory name must not stop the sweep
             continue
         if rec is None:
-            # A spool with no manifest: a crash during a first upload. Age it out the same way.
+            # A spool with no READABLE manifest: a crash during a first upload, or a corrupt session.json. Age it
+            # out — but also drop any per-session Qdrant collection. Its name is derived deterministically from
+            # the session id (the manifest is not needed to name it), so without this the collection is orphaned
+            # in Qdrant forever while only the on-disk spool is removed.
             try:
                 if now - entry.stat().st_mtime >= ttl:
+                    try:
+                        _drop_collection(cfg, entry.name)
+                    except Exception:  # noqa: BLE001 — the collection may never have been created; don't block cleanup
+                        pass
                     shutil.rmtree(entry, ignore_errors=True)
             except OSError:
                 pass

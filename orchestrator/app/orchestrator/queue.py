@@ -1363,13 +1363,35 @@ class RedisIngestLane:
     def claim(self) -> Optional[str]:
         return self.queue._r().lmove(self._LANE, self._ACTIVE, "LEFT", "RIGHT")
 
-    def done(self, job_id: str) -> None:
-        self.queue._r().lrem(self._ACTIVE, 1, job_id)
-
     def requeue(self, job_id: str) -> None:
         r = self.queue._r()
         r.lrem(self._ACTIVE, 1, job_id)
         r.lpush(self._LANE, job_id)
+
+    # --- poison-job cap: a durable per-job attempt counter so a run that keeps ending non-terminal (e.g. the
+    # execution fence lapsing under a chronic Redis stall) is bounded instead of re-queued and re-run forever. ---
+    _ATTEMPTS = "alis:jobs:ingest:attempts"
+    _QUARANTINE = "alis:jobs:ingest:quarantined"
+
+    def bump_attempts(self, job_id: str) -> int:
+        """Increment and return this upload job's recovery-attempt count (durable across restarts)."""
+        return int(self.queue._r().hincrby(self._ATTEMPTS, job_id, 1))
+
+    def clear_attempts(self, job_id: str) -> None:
+        self.queue._r().hdel(self._ATTEMPTS, job_id)
+
+    def quarantine(self, job_id: str) -> None:
+        """Give up on a job: remove it from the lane entirely and record it, so it is never re-run."""
+        r = self.queue._r()
+        r.lrem(self._ACTIVE, 0, job_id)
+        r.lrem(self._LANE, 0, job_id)
+        r.hdel(self._ATTEMPTS, job_id)
+        r.sadd(self._QUARANTINE, job_id)
+
+    def done(self, job_id: str) -> None:
+        r = self.queue._r()
+        r.lrem(self._ACTIVE, 1, job_id)
+        r.hdel(self._ATTEMPTS, job_id)
 
     def recover(self) -> int:
         """Put jobs a previous process had claimed back at the head of the lane."""
@@ -1387,6 +1409,8 @@ class MemoryIngestLane:
     def __init__(self, queue=None):
         self._lane: deque[str] = deque()
         self._active = 0
+        self._attempts: dict[str, int] = {}
+        self._quarantined: set[str] = set()
 
     def enqueue(self, job: Job) -> None:
         job.status = JobStatus.queued
@@ -1400,10 +1424,27 @@ class MemoryIngestLane:
 
     def done(self, job_id: str) -> None:
         self._active = max(0, self._active - 1)
+        self._attempts.pop(job_id, None)
 
     def requeue(self, job_id: str) -> None:
         self._active = max(0, self._active - 1)
         self._lane.appendleft(job_id)
+
+    def bump_attempts(self, job_id: str) -> int:
+        self._attempts[job_id] = self._attempts.get(job_id, 0) + 1
+        return self._attempts[job_id]
+
+    def clear_attempts(self, job_id: str) -> None:
+        self._attempts.pop(job_id, None)
+
+    def quarantine(self, job_id: str) -> None:
+        self._active = max(0, self._active - 1)
+        try:
+            self._lane.remove(job_id)
+        except ValueError:
+            pass
+        self._attempts.pop(job_id, None)
+        self._quarantined.add(job_id)
 
     def recover(self) -> int:
         return 0

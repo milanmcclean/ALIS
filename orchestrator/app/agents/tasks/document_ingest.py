@@ -36,6 +36,16 @@ class DocumentIngestAgent(TaskAgent):
         try:
             job.input.files = [str(resolve_upload_path(job.input.files[0], self.cfg))]
         except (UploadRejected, IndexError) as e:
+            # Reconcile the manifest row to a terminal state, like the ValueError/Exception branches below.
+            # Without this the row stays "queued" after a refusal, so coverage() reports the conversation
+            # "still being read" forever — permanently blocking Plan Review and flagging every later answer as
+            # partial for that conversation.
+            sid, uid = p.get("session_id"), p.get("upload_id")
+            if sid and uid:
+                try:
+                    sessions.update_upload(self.cfg, sid, uid, state="failed")
+                except Exception:  # noqa: BLE001 — manifest cleanup must never mask the refusal
+                    pass
             return TaskResult(job.application, output=None, requires_human_review=True,
                               provenance_summary=f"upload refused: {e}", detail="upload_refused")
         pipeline = UploadPipeline(self.cfg, job, on_progress=self._publish or (lambda: None))

@@ -16,9 +16,17 @@ export function WebSearchPanel() {
   const [material, setMaterial] = useState<WebSearchMaterial | null>(null)
   const [note, setNote] = useState<string | null>(null)
 
-  // probe the capability state once (a no-query call returns the disabled/enabled state)
+  // probe the capability state once (a no-query call returns the disabled/enabled state). A definitive 503 is
+  // the deployment's "off / not available here" answer -> show off. Any OTHER failure (network drop, 502, 500)
+  // means we COULDN'T CHECK -> stay unknown and say so, rather than asserting the feature is off when it may
+  // simply be unreachable for a moment.
   useEffect(() => {
-    api.websearch('probe').then((r) => setEnabled(r.enabled)).catch(() => setEnabled(false))
+    api.websearch('probe')
+      .then((r) => setEnabled(r.enabled))
+      .catch((e) => {
+        if ((e as { status?: number })?.status === 503) setEnabled(false)
+        else { setEnabled(null); setNote("Couldn't check web search availability — try again.") }
+      })
   }, [])
 
   async function run() {

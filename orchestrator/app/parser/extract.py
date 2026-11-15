@@ -406,8 +406,10 @@ def extract_document_set(
                     if _fn_sn:
                         sn_val = _fn_sn
                         sheet_number = _fn_sn
+                        # DERIVED from the filename, not read from the image — so method=generated, NOT vision
+                        # (no vision model produced this value). The note states the real source.
                         tb.sheet_number = _pv(_fn_sn, sheet=None, page=page_no, conf=0.7,
-                                              method=ExtractionMethod.vision,
+                                              method=ExtractionMethod.generated,
                                               note="sheet number inferred from filename (single-page PDF)")
                 spaces = _extract_spaces(
                     ocr_text, sheet_number, page_no, method=ExtractionMethod.vision, conf_scale=0.8)
@@ -453,8 +455,10 @@ def extract_document_set(
                 sheet_number = _fn_sn
                 sheet_number_val = _fn_sn
                 sheet_type = _infer_type(_fn_sn)
+                # DERIVED from the filename on the text/vector path (no vision model ran) — so method=generated,
+                # NOT vision. Labelling a filename-derived value as a vision read misrepresents its provenance.
                 tb.sheet_number = _pv(_fn_sn, sheet=None, page=page_no, conf=0.7,
-                                      method=ExtractionMethod.vision,
+                                      method=ExtractionMethod.generated,
                                       note="sheet number inferred from filename (single-page PDF)")
         spaces = _extract_spaces(text, sheet_number, page_no)
         callouts = _extract_callouts(text, page, sheet_number, page_no)

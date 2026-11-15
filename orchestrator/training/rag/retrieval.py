@@ -67,7 +67,7 @@ def make_retriever(cfg: dict, embed_fn: Optional[Callable] = None):
         store.ensure_collection()
         ef = embed_fn or _make_ef(cfg)
         min_score = float(cfg.get("rag_min_score", 0.55))
-        return QdrantRetriever(store=store, embed_fn=ef, min_score=min_score, rerank_fn=make_llm_rerank(cfg))
+        return QdrantRetriever(store=store, embed_fn=ef, min_score=min_score, rerank_fn=make_llm_rerank(cfg), cfg=cfg)
     # stub path — lexical retriever over an empty store (safe default)
     from app.agents.core.researcher import Retriever
     return Retriever()
@@ -106,9 +106,13 @@ class QdrantRetriever:
     """
 
     def __init__(self, store, embed_fn: Callable[[list], list], min_score: float = 0.0,
-                 rerank_fn: Optional[Callable] = None):
+                 rerank_fn: Optional[Callable] = None, cfg: Optional[dict] = None):
         self.store = store
         self.embed_fn = embed_fn
+        # Kept so the default-off evidence flags (e.g. lexical_mutation_aware) can be read from the loaded
+        # config, not only the environment — flag(cfg, ...) checks the cfg key first. Without this the cfg-key
+        # mechanism documented in app.evidence.config was silently inert (self.cfg was never set).
+        self.cfg = cfg
         # Relevance floor: a cosine hit below this is treated as NO match, so an off-topic query
         # returns [] and the grounding layer REFUSES rather than surfacing weak, irrelevant chunks.
         # Measured on nomic-embed: on-topic tops ~0.62-0.69, off-topic ~0.44-0.52.

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from schemas.jobs import ApplicationType, Job
 
+from app.query_scope import document_coverage_intent
+
 from .base import (TaskAgent, TaskResult, examined_document_answer, grounded_answer, not_found_message,
                    unavailable_message)
 from .declare import named_agent
@@ -40,7 +42,8 @@ class KnowledgeQAAgent(TaskAgent):
             # If the uploaded document was examined but the requested detail is absent, say THAT precisely
             # (not specified in the examined document) — distinct from a retrieval failure, and never citing
             # unrelated records. Falls back to the generic message for a genuine retrieval miss.
-            examined = examined_document_answer(self.cfg, session_id, g.get("passages") or [], g.get("model_text"))
+            examined = examined_document_answer(self.cfg, session_id, g.get("passages") or [], g.get("model_text"),
+                                                whole_document=document_coverage_intent(question) is not None)
             if examined:
                 return TaskResult(job.application, output=examined, requires_human_review=True,
                                   provenance_summary=(f"examined the uploaded document; requested detail not "

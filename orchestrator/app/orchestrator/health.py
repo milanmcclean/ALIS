@@ -66,6 +66,32 @@ def _reachable_service(url: str, path: str = "/") -> dict:
     return {"state": "active" if res.status_code < 500 else "down", "detail": _where(url)}
 
 
+def _redis_probe(queue, where: str) -> dict:
+    """Bounded liveness check via the queue's own pending(), so a Redis *stall* (socket accepted, no reply)
+    reports 'down' within _PROBE_TIMEOUT_S instead of blocking the health response. It runs in a throwaway
+    thread because the shared queue client carries no command timeout (long ops); the abandoned thread
+    unblocks on the client's own default. Going through queue.pending() keeps the queue abstraction intact
+    (a stub/mock queue answers instantly), unlike a side-channel client bound to the URL."""
+    box: dict = {}
+    done = threading.Event()
+
+    def _run() -> None:
+        try:
+            queue.pending()
+            box["ok"] = True
+        except Exception as e:  # noqa: BLE001
+            box["err"] = type(e).__name__
+        finally:
+            done.set()
+
+    threading.Thread(target=_run, name="alis-health-redis-probe", daemon=True).start()
+    if not done.wait(_PROBE_TIMEOUT_S):
+        return {"state": "down", "detail": f"{where}: stalled (> {_PROBE_TIMEOUT_S:.0f}s)"}
+    if box.get("ok"):
+        return {"state": "active", "detail": where}
+    return {"state": "down", "detail": f"{where}: {box.get('err', 'error')}"}
+
+
 def service_report(cfg: dict, queue) -> dict:
     """The real state of each service this deployment is configured to use. A stub is left out."""
     out: dict = {}
@@ -76,11 +102,7 @@ def service_report(cfg: dict, queue) -> dict:
     if cfg.get("vector_store_backend") == "qdrant":
         out["qdrant"] = _qdrant_service(cfg)
     if cfg.get("queue_backend") == "redis":
-        try:
-            queue.pending()
-            out["redis"] = {"state": "active", "detail": _where(cfg.get("queue_url"))}
-        except Exception as e:  # noqa: BLE001
-            out["redis"] = {"state": "down", "detail": f"{_where(cfg.get('queue_url'))}: {type(e).__name__}"}
+        out["redis"] = _redis_probe(queue, _where(cfg.get("queue_url")))
     if cfg.get("vision_backend") == "nemotron_parse" and cfg.get("parse_endpoint"):
         out["ocr"] = _reachable_service(cfg["parse_endpoint"])
     if cfg.get(IMAGE_FLAG) and cfg.get("rendering_backend") in ("flux", "comfyui") and cfg.get("comfyui_endpoint"):
@@ -141,6 +163,10 @@ def health(orchestrator, *, probe_models: bool = False) -> dict:
         "reachable": None,  # filled only if probe_models
     }
     services = _cached_service_report(cfg, q)
+    # Redis is the critical dependency and the one that can STALL; probe it fresh and bounded every time
+    # (a cheap ping when healthy) so a stall is never masked by the 5s service-report cache saying 'active'.
+    if cfg.get("queue_backend") == "redis":
+        services = {**services, "redis": _redis_probe(q, _where(cfg.get("queue_url")))}
     if "model" in services:
         models["reachable"] = services["model"]["state"] == "active"
     if probe_models:  # pragma: no cover - optional live probe
@@ -160,12 +186,20 @@ def health(orchestrator, *, probe_models: bool = False) -> dict:
         status = "down"
 
     runner = getattr(orchestrator, "queue_runner", None)
+    # The bounded probe above already told us if Redis is reachable. The queue's own calls below use the
+    # shared client, which has no command timeout, so a *stall* would block them indefinitely — skip them
+    # when Redis is down so a stall can neither hang nor 500 the health response.
+    redis_ok = services.get("redis", {}).get("state") == "active" if "redis" in services else True
     lease_error = None
-    try:
-        lease_held = bool(getattr(q, "lease_held", lambda: False)())
-    except Exception as exc:  # noqa: BLE001 — health must remain available during Redis loss
-        lease_held = False
-        lease_error = f"{type(exc).__name__}: {exc}"
+    lease_held = False
+    if redis_ok:
+        try:
+            lease_held = bool(getattr(q, "lease_held", lambda: False)())
+        except Exception as exc:  # noqa: BLE001 — health must remain available during Redis loss
+            lease_held = False
+            lease_error = f"{type(exc).__name__}: {exc}"
+    else:
+        lease_error = "redis unavailable"
     policy = runner_policy(cfg, os.environ)
     runner_state = {
         # A request without the acknowledgement is refused: enabled stays false and `enforced` says why.
@@ -187,6 +221,27 @@ def health(orchestrator, *, probe_models: bool = False) -> dict:
         if pending > 0:
             status = "unavailable"
 
+    # Live queue counters touch Redis. During a Redis outage/stall they must degrade to a structured
+    # snapshot, never bubble a 500 out of /health (health has to stay up to say which dependency is down).
+    if redis_ok:
+        try:
+            queue_report = {
+                "pending": q.pending(),
+                "processed": getattr(q, "processed", 0),
+                "lanes": q.lanes() if hasattr(q, "lanes") else None,
+                "statuses": q.status_counts(float(cfg.get("queue_claim_stale_s", 900.0)))
+                    if hasattr(q, "status_counts") else None,
+            }
+        except Exception as exc:  # noqa: BLE001 — Redis faltered mid-report: degrade, do not 500
+            # 'processed' is itself a Redis-backed property, so the degraded snapshot must NOT read it.
+            queue_report = {"pending": None, "processed": None,
+                            "lanes": None, "statuses": None, "error": type(exc).__name__}
+            if status == "ok":
+                status = "degraded"
+    else:
+        queue_report = {"pending": None, "processed": None,
+                        "lanes": None, "statuses": None, "error": "redis unavailable"}
+
     # Embedding-dim guard report (computed once at orchestrator startup; see Orchestrator.__init__).
     dim_report = getattr(orchestrator, "_embedding_dim_report", None)
 
@@ -194,13 +249,7 @@ def health(orchestrator, *, probe_models: bool = False) -> dict:
         "status": status,
         "services": services,
         "models": models,
-        "queue": {
-            "pending": q.pending(),
-            "processed": getattr(q, "processed", 0),
-            "lanes": q.lanes() if hasattr(q, "lanes") else None,
-            "statuses": q.status_counts(float(cfg.get("queue_claim_stale_s", 900.0)))
-                if hasattr(q, "status_counts") else None,
-        },
+        "queue": queue_report,
         "queue_runner": runner_state,
         # Targeted HTTP dispatch: jobs this process is running, jobs registered by phase, and
         # whether the reconciler that resolves unowned targeted jobs is alive and current.

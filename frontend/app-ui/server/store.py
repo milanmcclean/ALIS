@@ -226,6 +226,15 @@ SESSION_ABSOLUTE_TTL_S = float(os.getenv("ALIS_SESSION_ABSOLUTE_TTL_S", str(90 *
 _SESSION_SLIDE_MIN_S = 60.0  # don't rewrite last_seen more than once a minute per session
 
 
+def _token_key(token: str) -> str:
+    """What is STORED for a session: the SHA-256 of the bearer token, never the token itself. The vault's
+    at-rest promise ('a copy of the database alone reveals nothing') must hold for the sessions table too — a
+    stolen uiapi.db must not yield live, replayable tokens. The client keeps the plaintext token; every lookup
+    hashes the presented token and matches on the stored digest. (Deploying this invalidates pre-existing
+    plaintext sessions once — users simply sign in again.)"""
+    return hashlib.sha256((token or "").encode("utf-8")).hexdigest()
+
+
 def _uid(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(8)}"
 
@@ -511,7 +520,7 @@ class Store:
         now = _now()
         self.db.execute(
             "INSERT INTO sessions (token, user_id, created_at, last_seen) VALUES (?,?,?,?)",
-            (token, user_id, now, now),
+            (_token_key(token), user_id, now, now),   # store the digest; the plaintext token is returned once
         )
         self.db.commit()
         return token
@@ -537,8 +546,9 @@ class Store:
         return self.db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
 
     def user_for_token(self, token: str) -> Optional[sqlite3.Row]:
+        key = _token_key(token)
         sess = self.db.execute(
-            "SELECT user_id, created_at, last_seen FROM sessions WHERE token = ?", (token,)
+            "SELECT user_id, created_at, last_seen FROM sessions WHERE token = ?", (key,)
         ).fetchone()
         if sess is None:
             return None
@@ -547,7 +557,7 @@ class Store:
         last = sess["last_seen"] if sess["last_seen"] is not None else created
         # Expired by idle or absolute lifetime: delete the row and present as no session.
         if (now - created) > SESSION_ABSOLUTE_TTL_S or (now - last) > SESSION_IDLE_TTL_S:
-            self.db.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            self.db.execute("DELETE FROM sessions WHERE token = ?", (key,))
             self.db.commit()
             return None
         user = self.db.execute(
@@ -557,12 +567,12 @@ class Store:
             return None
         # Sliding renewal, throttled so an active session isn't rewritten on every request.
         if (now - last) > _SESSION_SLIDE_MIN_S:
-            self.db.execute("UPDATE sessions SET last_seen = ? WHERE token = ?", (now, token))
+            self.db.execute("UPDATE sessions SET last_seen = ? WHERE token = ?", (now, key))
             self.db.commit()
         return user
 
     def delete_session(self, token: str) -> None:
-        self.db.execute("DELETE FROM sessions WHERE token = ?", (token,))
+        self.db.execute("DELETE FROM sessions WHERE token = ?", (_token_key(token),))
         self.db.commit()
 
     # --- roster (authorize self-registration; does NOT create accounts) -------
@@ -671,7 +681,11 @@ class Store:
         ph = bcrypt.hashpw(self._secret(new), bcrypt.gensalt()).decode("utf-8")
         self.db.execute("UPDATE users SET password_hash = ? WHERE id = ?", (ph, user_id))
         if keep_token:
-            self.db.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?", (user_id, keep_token))
+            # Compare against the STORED digest, not the plaintext token — otherwise the current session's row
+            # (stored hashed) never equals the plaintext keep_token and this would revoke EVERY session,
+            # including the one the caller asked to keep.
+            self.db.execute("DELETE FROM sessions WHERE user_id = ? AND token != ?",
+                            (user_id, _token_key(keep_token)))
         else:
             self.db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
         self.db.commit()

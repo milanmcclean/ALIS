@@ -67,8 +67,11 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const toggleSidebar = useCallback(() => {
     if (narrow) { setOverlayOpen((o) => !o); return }
     setCollapsed((c) => {
-      api.setSetting('sidebar_collapsed', !c).catch(() => {})
-      return !c
+      const next = !c
+      // Roll the optimistic flip back if the preference can't be saved, so the control reflects what actually
+      // persisted instead of showing a change that silently won't survive a reload.
+      api.setSetting('sidebar_collapsed', next).catch(() => setCollapsed(c))
+      return next
     })
   }, [narrow])
   const closeSidebarOverlay = useCallback(() => setOverlayOpen(false), [])

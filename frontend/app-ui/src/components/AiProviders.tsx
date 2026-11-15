@@ -2,7 +2,6 @@
 // OpenAI-compatible endpoint. A consumer Claude / ChatGPT / Cursor subscription is NOT an API key and
 // cannot be linked here; there is no OAuth "Connect Claude/ChatGPT/Cursor" flow, so this never shows a
 // fake one. A request routed to a provider leaves the building; local inference stays the default.
-// A deployment turns providers on; while they are off, stored ones are listed only so they can be removed.
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api/client'
 import { sessionAwareError } from '../lib/request'
@@ -19,7 +18,8 @@ const GUIDANCE: Array<{ name: string; how: string }> = [
 
 export function AiProviders() {
   const [providers, setProviders] = useState<Provider[]>([])
-  // null until the server answers, so neither the form nor the 'turned off' note shows prematurely
+  // null = not yet loaded; the add-provider form is shown ONLY when the deployment opts external providers in
+  // (BFF `enabled`), so a disabled deployment never presents a form whose submit the backend would reject.
   const [enabled, setEnabled] = useState<boolean | null>(null)
   const [disclosure, setDisclosure] = useState('')
   const [form, setForm] = useState({ name: '', base_url: '', api_key: '' })
@@ -31,7 +31,7 @@ export function AiProviders() {
     try {
       const r = await api.aiProviders()
       setProviders(r.providers || [])
-      setEnabled(r.enabled === true)
+      setEnabled(!!r.enabled)
       setDisclosure(r.disclosure || '')
     } catch (e) {
       setNote({ kind: 'err', text: sessionAwareError(e, 'Could not load providers.') })
@@ -79,15 +79,12 @@ export function AiProviders() {
       <div className="rounded-lg border border-line bg-paper-2/40 px-4 py-3 text-caption text-ink-2 leading-relaxed">
         {disclosure || 'These are external services. Selecting one routes that request outside the building; local inference stays the default.'}
       </div>
-      {enabled === false && (
-        <p className="mt-3 text-caption text-ink-3" data-testid="providers-off">
-          External AI providers are turned off on this deployment. Whoever runs this system can turn them on.
-        </p>
-      )}
 
       <div className="mt-4 rounded-lg border border-line divide-y divide-line-soft" data-testid="provider-list">
         {providers.length === 0 ? (
-          <p className="px-3 py-3 text-caption text-ink-3">{enabled ? 'None linked. Add an API-key provider below.' : 'None linked.'}</p>
+          <p className="px-3 py-3 text-caption text-ink-3">
+            {enabled === false ? 'None linked. External AI providers are turned off on this deployment.' : 'None linked. Add an API-key provider below.'}
+          </p>
         ) : providers.map((p) => (
           <div key={p.id} data-testid={`provider-${p.id}`} className="px-3 py-3 flex items-center gap-3">
             <span className="flex-1 min-w-0">
@@ -95,7 +92,7 @@ export function AiProviders() {
               <span className="block text-caption text-ink-3 truncate">{p.base_url}</span>
             </span>
             <span className="text-micro text-ink-3 shrink-0 px-2 py-0.5 rounded-full border border-line">External</span>
-            {enabled && <button onClick={() => verify(p.id)} disabled={busy} className="text-micro text-ink-3 hover:text-ink focus-quiet disabled:opacity-40">Test</button>}
+            <button onClick={() => verify(p.id)} disabled={busy} className="text-micro text-ink-3 hover:text-ink focus-quiet disabled:opacity-40">Test</button>
             <button onClick={() => remove(p.id)} disabled={busy} data-testid={`provider-remove-${p.id}`} className="text-micro text-ink-3 hover:text-ink focus-quiet disabled:opacity-40">{removing === p.id ? 'Confirm' : 'Disconnect'}</button>
           </div>
         ))}
@@ -103,7 +100,16 @@ export function AiProviders() {
 
       {note && <p role="alert" className={`mt-3 text-caption ${note.kind === 'ok' ? 'text-ink-2' : 'text-[#e6a8a8]'}`}>{note.text}</p>}
 
-      {enabled && <form className="mt-4 flex flex-col gap-3" data-testid="provider-form" onSubmit={(e) => { e.preventDefault(); add() }}>
+      {enabled === false && (
+        <p className="mt-4 rounded-lg border border-line bg-paper-2/40 px-4 py-3 text-caption text-ink-3"
+           data-testid="providers-disabled-note">
+          External AI providers are turned off on this deployment. An administrator enables them; until then you
+          can't add one (any stored provider above can still be removed). Local ALIS inference is the default.
+        </p>
+      )}
+
+      {enabled === true && (
+      <form className="mt-4 flex flex-col gap-3" data-testid="provider-form" onSubmit={(e) => { e.preventDefault(); add() }}>
         <label className="flex flex-col gap-1.5"><span className="label-caps">Name</span>
           <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} data-testid="provider-name"
             placeholder="My Anthropic key" className="h-10 px-2 rounded-md bg-paper-2 border border-line text-[0.9rem] text-ink outline-none focus-quiet" /></label>
@@ -116,7 +122,8 @@ export function AiProviders() {
         <button type="submit" disabled={busy || !form.name || !form.base_url || !form.api_key}
           className="self-start h-10 px-6 rounded-md bg-ink text-paper text-micro uppercase tracking-wide2 hover:bg-white disabled:opacity-40 focus-quiet">
           {busy ? 'Working…' : 'Add & verify'}</button>
-      </form>}
+      </form>
+      )}
 
       <div className="mt-5 text-caption text-ink-3 leading-relaxed">
         <div className="label-caps mb-1 text-ink-3">Supported methods</div>
