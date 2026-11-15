@@ -146,8 +146,38 @@ ALL += [(f"callout {k}", rx) for k, rx in NEW_CALLOUTS.items()]
 ALL += [("room/area line", ef._SPACE_RE), ("sheet-number label", extract._SHEET_NUM_LABEL_RE),
         ("sheet-number token", extract._SHEET_NUM_TOKEN_RE)]
 N = 1500
+
+
+# The total over every shape is a throughput budget, so it depends on how fast this machine runs regular
+# expressions. It was set at 20 s on a machine where the calibration below takes 0.06 s; a slower machine gets a
+# proportionally larger budget, a faster one never a smaller one. The per-input bound (0.25 s) and the scaling
+# check below don't depend on the machine.
+def calibration() -> float:
+    rx = re.compile(r"(?:(?:front|rear|side|interior\s*side)\s*)?set\s?back", re.I)
+    text = "a b\n" * 500_000
+    return min(timed(lambda: scan(rx, text)) for _ in range(5))
+
+
+def per_call(fn) -> float:
+    """Seconds per call, from repeated calls lasting at least 10 ms, the best of three: steady at any size."""
+    best = float("inf")
+    for _ in range(3):
+        calls, t0 = 0, time.perf_counter()
+        while True:
+            fn(); calls += 1
+            elapsed = time.perf_counter() - t0
+            if elapsed >= 0.01:
+                break
+        best = min(best, elapsed / calls)
+    return best
+
+
+SPEED = max(1.0, calibration() / 0.06)
+BUDGET = 20.0 * SPEED
+print(f"  (this machine runs the calibration at {SPEED:.2f}x the reference time; total budget {BUDGET:.0f} s)")
 for name, rx in ALL:
     worst, worst_at, total, cases = 0.0, "", 0.0, 0
+    slowest: list[tuple[float, str, str, str, str]] = []
     for h in HEADS:
         for f in FILLS:
             for t in TAILS:
@@ -159,8 +189,18 @@ for name, rx in ALL:
                     cases += 1
                     if dt > worst:
                         worst, worst_at = dt, f"{sname}: {h!r} {f!r} {t!r}"
+                    slowest = sorted(slowest + [(dt, sname, h, f, t)], reverse=True)[:3]
     check(f"{name}: {cases:,} hostile shapes of 6,000 repeats, slowest {worst * 1000:.1f} ms, all together {total:.2f} s",
-          worst < 0.25 and total < 20.0, f"{worst:.3f}s at {worst_at}; total {total:.1f}s")
+          worst < 0.25 and total < BUDGET, f"{worst:.3f}s at {worst_at}; total {total:.1f}s of {BUDGET:.0f}s")
+    # Time grows with the text, not faster: the three slowest shapes at 1,500 and at 6,000 repeats. Linear is about
+    # four times as long, quadratic sixteen.
+    ratios = []
+    for _, sname, h, f, t in slowest:
+        small = per_call(lambda: scan(rx, SHAPES[sname](h, f, t, N)))
+        large = per_call(lambda: scan(rx, SHAPES[sname](h, f, t, 4 * N)))
+        ratios.append(large / small)
+    check(f"{name}: the slowest shapes take {max(ratios):.1f}x as long at four times the length (linear is about 4x)",
+          max(ratios) < 8, [round(r, 1) for r in ratios])
 
 print("\n== the callers ==")
 page = "\n".join(["sheet" + " " * 2000 + "!", "parcel" + "\t" * 2000 + "!", "rev" + " " * 2000 + "!",
