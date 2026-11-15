@@ -1,6 +1,6 @@
 # Models
 
-Every model runs on the compute node. Nothing is sent to an outside service. Routing is read from `config/config.spark.yaml` at runtime; `orchestrator/compute/models.yaml` records the plan and feeds the bring-up scripts, but the orchestrator doesn't read it.
+Every installed model runs on the compute node. Nothing is sent to an outside service unless a deployment turns on external AI providers (`ALIS_AI_PROVIDERS_ENABLED=1`) and a user chooses one for a request; see [SECURITY.md](../SECURITY.md#trust-boundaries). Routing is read from `config/config.spark.yaml` at runtime; `orchestrator/compute/models.yaml` records the plan and feeds the bring-up scripts, but the orchestrator doesn't read it.
 
 ## Installed models
 
@@ -9,7 +9,7 @@ Parameters, quantization, and context length are as `ollama show` reported them 
 | Model | Role | Parameters | Quantization | Context | Tier | Serving | Size | State |
 |---|---|---|---|---|---|---|---|---|
 | `qwen3:30b-a3b-instruct-2507-q8_0` (qwen3moe) | Planning, Q&A, drafting | 30.5B | Q8_0 | 262,144 | `everyday`, and `heavy` until vLLM is up | Ollama :11434 | 32 GB | Installed; load on demand |
-| `qwen3-vl:32b-instruct-q8_0` (qwen3vl) | Vision read of a sheet, when `vision_backend: qwen3vl` | 33.4B | Q8_0 | 262,144 | `vision` | Ollama :11434 | 35 GB | Installed; load on demand. Not the default for scans |
+| `qwen3-vl:32b-instruct-q8_0` (qwen3vl) | Plan review's vision read, and the OCR alternative when `vision_backend: qwen3vl`; any user may also choose it to answer | 33.4B | Q8_0 | 262,144 | `vision` | Ollama :11434 | 35 GB | Installed; load on demand. Not the default for scans |
 | `nomic-embed-text` (nomic-bert) | 768-dimension embeddings for retrieval | 137M | F16 | 2,048 | none | Ollama :11434 | 274 MB | Installed; load on demand |
 | NVIDIA Nemotron-Parse v1.1 | OCR and layout for scanned sheets. The default `vision_backend` | n/a | bfloat16 | n/a | none | `compute/serving/nemotron_parse/serve.py`, :8100 | 3.6 GB | Installed; load on demand |
 
@@ -30,10 +30,27 @@ Queries, OCR, and embedding all work without either.
 |---|---|
 | `general_assist` (plain chat, knowledge Q&A, research) | `everyday` |
 | `checklist_check`, `checklist_draft`, `document_markup` | `heavy` |
-| `document_read`, `document_ingest` | `vision` |
+| `document_read`, `document_ingest`, `plan_review` | `vision` |
 | `rendering_refinement` | `image` |
 
-All LLM traffic uses the OpenAI-compatible API, so moving between Ollama and vLLM is a config change. `resolve_tier` reads `model_tiers` first. A tier with a `fallback_endpoint` uses its primary only when `vllm_resident()` returns `True`, so an unknown result can never select the heavy model.
+All LLM traffic uses the OpenAI-compatible API, so moving between Ollama and vLLM is a config change. `resolve_tier` (`app/agents/core/base.py`) reads `model_tiers` first. A tier with a `fallback_endpoint` uses its primary only when `vllm_resident()` returns `True`:
+
+```python
+overrides = cfg.get("model_tiers") or {}
+if t in overrides:
+    o = overrides[t]
+    if o.get("fallback_endpoint") or o.get("fallback_model"):
+        if resident is True:                      # vllm_resident() probed the primary
+            return o["endpoint"], o["model"]
+        return o.get("fallback_endpoint", o["endpoint"]), o.get("fallback_model", o["model"])
+    return o["endpoint"], o["model"]
+```
+
+An unknown or negative residency falls back, so an indeterminate probe can never select the heavy model.
+
+## Choosing a model
+
+Each user picks which installed model answers them, from a label under the message box, within what the admin allows and what fits in memory. A switch shows how long the load took, and the model that answered is named in each answer's provenance.
 
 ## The vLLM-versus-ingest constraint
 
@@ -44,6 +61,7 @@ All LLM traffic uses the OpenAI-compatible API, so moving between Ollama and vLL
 | Nemotron 120B weights alone | 75 GiB |
 | vLLM serving it | about 92.5 GiB |
 | vLLM with an idle Nemotron-Parse | about 100 GiB |
+| Qwen3 30B, Qwen3-VL 32B on Ollama | 32 GB, 35 GB on disk. Resident with the default 262,144-token context, the 30B took about 59 GB at G1 and the 32B about 104 GB at G2 ([VALIDATION.md](../VALIDATION.md#hardware-and-model-gates-g1g6)) |
 
 Running vLLM, a full corpus ingest, and a measurement sweep together ended in `NV_ERR_NO_MEMORY`. Nemotron 120B also can't share the box with a 32 GB Ollama model, so the plan was sequential from the start.
 

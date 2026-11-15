@@ -1,5 +1,5 @@
 // The console's calls. They live in this bundle, so the main UI's code names none of these routes.
-import type { AccountRequest, AdminConnector, AdminConnectorType, AdminHealth, AdminUser, AuditArchive, AuditEntry, AuditFilters, AuditPage, ModelPolicy, NodeService, RosterEntry, SystemState, UserActivity } from './types'
+import type { AccountRequest, AccountRequestCounts, AccountRequestQuery, AdminAiProviders, AdminConnector, AdminConnectorType, AdminHealth, AdminUser, AuditArchive, AuditEntry, AuditFilters, AuditPage, ModelPolicy, NodeService, RejectedCandidates, RosterEntry, SystemState, UserActivity } from './types'
 
 let getToken: () => string | null = () => null
 
@@ -63,8 +63,15 @@ export const api = {
   unlock: (id: string) => req<{ ok: boolean }>('POST', `${user(id)}/unlock`),
   signOut: (id: string) => req<{ ok: boolean; sessions_ended: number }>('POST', `${user(id)}/sign-out`),
   activity: (id: string, before?: number) => req<UserActivity>('GET', `${user(id)}/activity${query({ limit: 25, before })}`),
-  accountRequests: (state?: string) =>
-    req<{ requests: AccountRequest[] }>('GET', `/admin/account-requests${state ? `?state=${encodeURIComponent(state)}` : ''}`),
+  accountRequests: (filters: AccountRequestQuery = {}) =>
+    req<{ requests: AccountRequest[]; counts?: AccountRequestCounts }>('GET', `/admin/account-requests${query({ ...filters })}`),
+  archiveAccountRequest: (id: string) =>
+    req<{ ok: boolean; request: AccountRequest }>('POST', `/admin/account-requests/${encodeURIComponent(id)}/archive`),
+  unarchiveAccountRequest: (id: string) =>
+    req<{ ok: boolean; request: AccountRequest }>('POST', `/admin/account-requests/${encodeURIComponent(id)}/unarchive`),
+  rejectedCandidates: (id: string) =>
+    req<RejectedCandidates>('GET', `/admin/review/rejected-candidates${query(id.startsWith('msg-') ? { message_id: id } : { job_id: id })}`),
+  aiProviders: () => req<AdminAiProviders>('GET', '/admin/ai-providers'),
   resolveAccountRequest: (id: string, state: 'approved' | 'rejected', note?: string) =>
     req<{ ok: boolean; request: AccountRequest }>('POST', `/admin/account-requests/${encodeURIComponent(id)}/resolve`, { state, note }),
   roster: () => req<{ roster: RosterEntry[] }>('GET', '/admin/roster'),

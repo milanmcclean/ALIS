@@ -79,7 +79,16 @@ def resolve_revision(candidates: list) -> Resolution:
         return Resolution(chosen=None, ambiguous=True, candidates=candidates, reason="multiple designated-current revisions")
     approved = [c for c in candidates if c.status == DocumentStatus.approved]
     if len(approved) == 1:
-        return Resolution(chosen=approved[0], candidates=candidates, reason="single approved revision")
+        # A lone approved revision is current ONLY when every other candidate is superseded or preliminary (safe
+        # to ignore). If an 'issued'-for-construction or 'unknown'-status revision coexists, its currentness is
+        # not established, so the honest result is ambiguous — otherwise an answer could be attributed to a stale
+        # approved revision while a newer issued one is the real current drawing.
+        others = [c for c in candidates if c.status != DocumentStatus.approved]
+        if all(c.status in (DocumentStatus.superseded, DocumentStatus.preliminary) for c in others):
+            return Resolution(chosen=approved[0], candidates=candidates,
+                              reason="single approved revision (others superseded/preliminary)")
+        return Resolution(chosen=None, ambiguous=True, candidates=candidates,
+                          reason="one approved revision coexists with an issued/unknown revision — currentness not established")
     if len(approved) > 1:
         return Resolution(chosen=None, ambiguous=True, candidates=candidates, reason="multiple approved revisions — currentness not established")
     return Resolution(chosen=None, ambiguous=True, candidates=candidates,

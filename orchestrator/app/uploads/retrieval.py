@@ -122,7 +122,7 @@ def make_session_retriever(cfg: dict, session_id: str, curated, *, curated_refer
     limits = settings(cfg)
     floor = limits["session_min_score"]
     floor = float(cfg.get("rag_min_score", 0.0) if floor is None else floor)
-    own = QdrantRetriever(store=session_store(cfg, session_id), embed_fn=session_embed_fn(cfg), min_score=floor)
+    own = QdrantRetriever(store=session_store(cfg, session_id), embed_fn=session_embed_fn(cfg), min_score=floor, cfg=cfg)
     return SessionRetriever(own, curated, curated_k=int(limits["curated_reference_k"]),
                             on_search=lambda: sessions.touch(cfg, session_id),
                             curated_reference=curated_reference)

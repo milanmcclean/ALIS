@@ -34,7 +34,10 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 
 def passages(text, page=PAGE):
-    prov = SimpleNamespace(source_scope="session", source_page=page)
+    # source_chunk=0: a real session passage always carries its chunk position; without it the engine cannot
+    # tell whether the whole page is in hand and (correctly) refuses.
+    prov = SimpleNamespace(source_scope="session", source_page=page, source_chunk=0, source_filename="x.pdf",
+                           source_relpath="x.pdf", note=f"uploaded-document: x.pdf p.{page}")
     return [SimpleNamespace(value=SimpleNamespace(value=text, provenance=prov))]
 
 
@@ -94,14 +97,19 @@ llm = LLM()
 res = Executor(FLAGS, llm=llm).run(TASK, {"passages": [amb_pass], "not_found_marker": NOT_FOUND_MARKER})
 check("Executor: an ambiguous table -> the result is flagged requires_human_review (unsupported, not approved)",
       res.requires_human_review is True and "REFUSED" in res.provenance.note, res.provenance.note[:80])
-check("Executor: the model was told NOT to assert a ranking (refusal note injected)",
-      "could not be read reliably" in (llm.prompt or ""))
+# The refusal used to be a note in the prompt asking the model not to assert a
+# ranking - which the model could ignore, and its answer was delivered anyway. Now the model is not asked at all
+# and the user reads the program's own refusal.
+check("Executor: the model is NOT asked for a ranking over an ambiguous table", llm.prompt is None)
+check("Executor: the user-visible answer is the program's refusal, not the model's ranking",
+      "has not produced this ranking" in res.output and "human review" in res.output
+      and "Alpha, Bravo, Charlie" not in res.output, res.output[:120])
 
 # 6. No over-refusal: a complete two-column page with Low/High headers still COMPUTES the top 3.
 aug_ok = deterministic_augment(FLAGS, TASK, passages(PAGE_TEXT))
 check("no over-refusal: a complete two-column page (headers present) still COMPUTES the top 3",
-      aug_ok is not None and not aug_ok.refused and "231,450" in aug_ok.block and "206,800" in aug_ok.block
-      and "198,750" in aug_ok.block, aug_ok.reason if aug_ok else "no augment")
+      aug_ok is not None and not aug_ok.refused and "231,450" in aug_ok.answer and "206,800" in aug_ok.answer
+      and "198,750" in aug_ok.answer, aug_ok.reason if aug_ok else "no augment")
 
 print(f"{'FAIL' if FAILED else 'PASS'}: test_evidence_safeguards ({len(FAILED)} failed)")
 sys.exit(1 if FAILED else 0)

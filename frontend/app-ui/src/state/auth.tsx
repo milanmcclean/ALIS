@@ -2,6 +2,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { api, getToken, setToken, TOKEN_KEY } from '../api/client'
 import { forgetResumableUploads } from '../lib/uploads'
+import { CURRENT_CONVERSATION_KEY } from '../lib/workspace'
 import type { User } from '../types'
 
 interface AuthCtx {
@@ -76,7 +77,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   function logout() {
     api.logout().catch(() => {})
     setToken(null)
+    // Signing out leaves the workspace too: the next person at this PC starts at the home, not at an address
+    // naming the last user's conversation. (An expired session keeps its place, so signing back in returns to it.)
+    try {
+      sessionStorage.removeItem(CURRENT_CONVERSATION_KEY)
+      window.history.replaceState(null, '', window.location.pathname)
+    } catch { /* storage or history unavailable */ }
     forgetResumableUploads()   // what's left on a shared PC shouldn't name the last user's uploads
+    // `alis.workspaces.<username>` (lib/workspace.ts) is deliberately kept. It is what brings an upload-started
+    // conversation back as its own capability, with its chosen checklist, at this user's NEXT sign-in whenever
+    // the server has no capability recorded for it (every conversation older than that server field, and any
+    // server that predates it). It holds conversation ids, capability ids and checklist ids only: no token and
+    // no content, it is keyed by username, and each id is only ever sent to the server as that signed-in user.
     setJustLoggedIn(false)
     setUser(null)
   }

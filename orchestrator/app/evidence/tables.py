@@ -70,6 +70,9 @@ class CanonicalTable:
     warnings: list[str] = field(default_factory=list)
     complete: bool = True
     stated_total: Optional[Decimal] = None   # a total asserted by the source (preferred over a summed total)
+    # The source's stated total for EACH value column it gives one for (e.g. {"low": ..., "high": ...}), so a
+    # ranking by the Low column is reconciled against the Low total, never the High one.
+    stated_totals: dict = field(default_factory=dict)
 
     # ---- structure guards -------------------------------------------------
     def column(self, name: str) -> str:
@@ -158,9 +161,51 @@ class CanonicalTable:
 # ---------------------------------------------------------------------------
 
 _NUM = re.compile(r"(?P<cur>[$£€])?\s?(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)")
-# A currency-labeled budget row: "<label> ... $<amount>" (amount may carry thousands separators).
-_ROW = re.compile(r"(?P<label>[A-Za-z][A-Za-z0-9 &/\-'’.]+?)\s*[:\-–]?\s*(?P<cur>[$£€])\s?(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)")
+# A currency-labeled budget row: "<label> ... $<amount>" (amount may carry thousands separators). It is read by
+# currency_row() below, one pass over the line. It was once a single pattern (a lazy label, then two optional
+# whitespace runs around an optional separator) searched from every position, which took time cubic in the line's
+# length on a line that never matched; uploaded text is untrusted input.
+_ROW_LABEL_START = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+_ROW_LABEL_CHARS = _ROW_LABEL_START | frozenset("0123456789 &/-'’.")
+_ROW_SEPARATORS = frozenset(":-–")
+_ROW_NUM = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
 _CURRENCY = {"$": "USD", "£": "GBP", "€": "EUR"}
+
+
+def currency_row(line: str) -> Optional[tuple]:
+    """(label, currency sign, number) for the first "<label> [:-] $<amount>" on a line, or None.
+
+    The label starts at a letter, is at least two characters of letters, digits, spaces and & / - ' . and is the
+    shortest one that reaches the amount; of several possible starts the leftmost wins. Between label and currency
+    sign: whitespace, at most one of : - –, whitespace. After the sign: at most one whitespace character, then
+    the number. Each currency sign is looked at once, and the text before it is walked back at most as far as the
+    previous currency sign, so the whole line costs time proportional to its length."""
+    n = len(line)
+    for c, ch in enumerate(line):
+        if ch not in _CURRENCY:
+            continue
+        at = c + 2 if c + 1 < n and line[c + 1].isspace() else c + 1
+        num = _ROW_NUM.match(line, at)
+        if not num:
+            continue
+        # The label may end anywhere from `lo` to the sign: back over whitespace, one separator, whitespace.
+        lo = c
+        while lo > 0 and line[lo - 1].isspace():
+            lo -= 1
+        if lo > 0 and line[lo - 1] in _ROW_SEPARATORS:
+            lo -= 1
+            while lo > 0 and line[lo - 1].isspace():
+                lo -= 1
+        # The leftmost letter from which label characters run unbroken up to `lo`, two characters or more.
+        b = lo
+        while b > 0 and line[b - 1] in _ROW_LABEL_CHARS:
+            b -= 1
+        for i in range(b, lo - 1):
+            if line[i] in _ROW_LABEL_START:
+                return line[i:lo], ch, num.group(0)
+        if 0 < lo < c and line[lo - 1] in _ROW_LABEL_START and line[lo] in _ROW_LABEL_CHARS:
+            return line[lo - 1:lo + 1], ch, num.group(0)   # a one-letter label takes the next character with it
+    return None
 
 
 def parse_decimal(text: str) -> Optional[Decimal]:
@@ -211,7 +256,8 @@ def from_rows(labelled: list[tuple[str, str]], *, source_doc: str, page: Optiona
     return CanonicalTable(
         table_id=f"ct-{_sha(source_text or repr(labelled))[:12]}", source_doc=source_doc,
         source_hash=source_hash or _sha(source_text or repr(labelled)), columns=[column], rows=rows,
-        page=page, warnings=warnings, complete=complete, stated_total=stated_total)
+        page=page, warnings=warnings, complete=complete, stated_total=stated_total,
+        stated_totals=({column: stated_total} if stated_total is not None else {}))
 
 
 def extract_currency_rows(text: str, *, source_doc: str, page: Optional[int] = None,
@@ -225,11 +271,15 @@ def extract_currency_rows(text: str, *, source_doc: str, page: Optional[int] = N
     labelled: list[tuple[str, str]] = []
     found_total = stated_total
     for line in (text or "").splitlines():
-        m = _ROW.search(line)
+        # A line that could be a row is bounded in length and carries a currency sign. A longer line is prose, as
+        # it is for the trailing-figure split, and is not read as a row.
+        if len(line) > MAX_ROW_LINE_CHARS or not any(c in line for c in _CURRENCY):
+            continue
+        m = currency_row(line)
         if not m:
             continue
-        label = re.sub(r"\s+", " ", m.group("label")).strip(" :-–")
-        amount = f"{m.group('cur')}{m.group('num')}"
+        label = re.sub(r"\s+", " ", m[0]).strip(" :-–")
+        amount = f"{m[1]}{m[2]}"
         if _TOTAL_LABEL.search(label):
             if found_total is None:
                 found_total = parse_decimal(amount)
@@ -241,7 +291,36 @@ def extract_currency_rows(text: str, *, source_doc: str, page: Optional[int] = N
 
 
 _NUM_ONLY = re.compile(r"^[$£€]?\s*-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$|^[$£€]?\s*-?\d+(?:\.\d+)?$")
-_ALL_NUMS = re.compile(r"[$£€]?\s*-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|[$£€]?\s*-?\d+(?:\.\d+)?")
+# One whitespace-delimited token that is a number and nothing else. Anchored at both ends and applied to a single
+# token, so matching is linear in the token's length (uploaded text is untrusted input: no nested repetition over
+# a whole line).
+_NUM_TOKEN = re.compile(r"[$£€]?-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\Z")
+_CURRENCY_TOKENS = frozenset("$£€")
+# A line longer than this is prose, not a table row; its trailing figures are not read as cell values.
+MAX_ROW_LINE_CHARS = 400
+
+
+def split_trailing_numbers(line: str) -> tuple:
+    """(label_text, [number tokens]) for one line: the run of standalone number tokens at the END of the line is
+    split off; everything before it is the label. A lone currency sign directly before a number belongs to it.
+    Linear time: the line is split on whitespace once and walked backward."""
+    if len(line) > MAX_ROW_LINE_CHARS:
+        return line, []
+    tokens = line.split()
+    k = len(tokens)
+    nums: list = []
+    while k > 0:
+        tok = tokens[k - 1]
+        if _NUM_TOKEN.match(tok):
+            nums.append(tok)
+            k -= 1
+        elif tok in _CURRENCY_TOKENS and nums and nums[-1][0] not in _CURRENCY_TOKENS:
+            nums[-1] = tok + nums[-1]
+            k -= 1
+        else:
+            break
+    nums.reverse()
+    return " ".join(tokens[:k]), nums
 
 
 def parse_columnar_budget(text: str, *, source_doc: str, page: Optional[int] = None,
@@ -285,10 +364,12 @@ def parse_columnar_budget(text: str, *, source_doc: str, page: Optional[int] = N
             if d is not None and cur_label is not None:
                 cur_nums.append(d)
             continue
-        # a label line (may carry trailing numbers inline, e.g. "...Millwork 48,500")
-        nums_inline = [parse_decimal(m) for m in _ALL_NUMS.findall(ln)]
-        nums_inline = [d for d in nums_inline if d is not None]
-        label_text = _ALL_NUMS.sub("", ln).strip(" :\t-–")
+        # a label line (may carry trailing numbers inline, e.g. "...Millwork 48,500"). Only a run of standalone
+        # numbers at the END of the line is a value: a digit inside the label ("Cat6 Wiring", "Phase 2 Audio
+        # Budget") is part of the name, and reading it as a third figure would discard a good row.
+        label_part, tail = split_trailing_numbers(ln)
+        nums_inline = [d for d in (parse_decimal(t) for t in tail) if d is not None]
+        label_text = label_part.strip(" :\t-–")
         if not label_text and nums_inline:
             # a line of several numbers with no label (e.g. the total's "$120,000 $310,000") -> to current
             if cur_label is not None:
@@ -301,12 +382,22 @@ def parse_columnar_budget(text: str, *, source_doc: str, page: Optional[int] = N
     rows: list[Row] = []
     seen: dict[str, int] = {}
     stated_total: Optional[Decimal] = None
+    stated_totals: dict = {}
     excluded = 0
     for label, nums in groups:
         if not nums:
             continue                                 # section/column header
         if _TOTAL_LABEL.search(label):
-            stated_total = (max(nums) if high_is_second else min(nums)) if nums else stated_total
+            # The stated total's HIGH value is taken POSITIONALLY from the high column — the same rule the data
+            # rows use (below) — never by min()/max() over the values. A High-first table (High header before
+            # Low) puts the high total in the FIRST position; picking min() there grabbed the LOW total and made
+            # every percentage read against the wrong (smaller) denominator (>100%).
+            if len(nums) >= 2:
+                stated_total = nums[1] if high_is_second else nums[0]
+                stated_totals = {"low": nums[0] if high_is_second else nums[1], value_column: stated_total}
+            elif nums:
+                stated_total = nums[0]
+                stated_totals = {value_column: stated_total}
             continue
         if len(nums) != 2:
             excluded += 1
@@ -314,7 +405,9 @@ def parse_columnar_budget(text: str, *, source_doc: str, page: Optional[int] = N
                             "excluded from ranking (ambiguous structure)")
             continue
         low, high = (nums[0], nums[1]) if high_is_second else (nums[1], nums[0])
-        label = re.sub(r"\s+budget$", "", label, flags=re.I).strip()   # a natural category name, not "... Budget"
+        # a natural category name, not "... Budget". The whitespace is taken from the start of its run only, so a
+        # label that is one long over-length line of spaces is crossed once.
+        label = re.sub(r"(?<!\s)\s+budget$", "", label, flags=re.I).strip()
         seen[label] = seen.get(label, 0) + 1
         if seen[label] > 1:
             warnings.append(f"label {label!r} appears more than once — kept as DISTINCT rows (not merged)")
@@ -334,7 +427,7 @@ def parse_columnar_budget(text: str, *, source_doc: str, page: Optional[int] = N
     return CanonicalTable(
         table_id=f"ct-{_sha(text)[:12]}", source_doc=source_doc, source_hash=source_hash or _sha(text),
         columns=["low", value_column], rows=rows, page=page, warnings=warnings, complete=reliable,
-        stated_total=stated_total)
+        stated_total=stated_total, stated_totals=stated_totals)
 
 
 def rounded(value: Decimal, places: int = 1) -> Decimal:

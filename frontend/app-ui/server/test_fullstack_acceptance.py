@@ -128,6 +128,8 @@ def main() -> int:
         try:
             updates = {
                 "queue_backend": "redis",
+                # No model is served here. The startup gate would hold every job waiting on one.
+                "startup_ready_timeout_s": 0,
                 "queue_url": redis.url,
                 "vector_store_backend": "qdrant",
                 "vector_store_url": qdrant.url,

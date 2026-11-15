@@ -71,7 +71,13 @@ sequenceDiagram
 
 **Measured on the compute node** with the 5-sheet sample document set (4 text, 1 scanned), the OCR model already loaded: first sheet searchable in 2.5 seconds, whole set in 6.8. Through a real browser and a tunnel, the first sheet was on screen in 2 to 3.5 seconds. Answer time depends on the model being loaded. A real set of hundreds of sheets hasn't been timed yet, and OCR ran at about 18 seconds per page on large sheets during corpus ingest.
 
-**Rules at the edge.** A 5 GB cap, enforced mid-stream, with the BFF refusing early when `Content-Length` shows it. PDF, DWG, DXF, PNG, JPEG, and TIFF only, checked by first bytes as well as name. At least 20 GB must stay free. A refused upload leaves nothing behind. Nothing is buffered in between: the BFF and the proxy stayed flat in memory across a 1.1 GB file.
+**Rules at the edge.** A 5 GiB cap, enforced mid-stream, with the BFF refusing early when `Content-Length` shows it. PDF, DWG, DXF, PNG, JPEG, and TIFF only, checked by first bytes as well as name. At least 20 GiB must stay free. Both ends compute SHA-256 and compare. A refused upload leaves nothing behind. Nothing is buffered in between: the BFF and the proxy stayed flat in memory across a 1.1 GB file.
+
+**How the pieces move.**
+
+- **Transport.** The browser streams the `File` by XHR, Vite's proxy and the BFF's `httpx` pass chunks through, and the orchestrator writes them to `<spool>/<session>/<upload>/<name>.part`. A 1.1 GB file ran over 7 minutes with the BFF flat at 52 MB. Node's 300-second `requestTimeout` is turned off in `vite.config.ts`, because it would otherwise cut long transfers.
+- **Job.** A dedicated Redis lane (`alis:jobs:ingest`) has one consumer thread, so one file at a time competes for the GPU. A claimed job moves to an active list and survives a restart. Point ids are deterministic, so a re-run is idempotent. Progress reuses the job-status route.
+- **Per sheet.** Text extraction runs in a spawned process pool (one worker per CPU, leaving two free, at most 8), which also contains a crash from a malformed file. Text sheets index first. Scanned sheets follow through OCR, one at a time by default. One bad page is reported unread and doesn't fail the set.
 
 **Partial answers say so.** A question asked while sheets are still being read, or after a set finished with sheets unread, gets an answer that states how many sheets were readable, and it goes to review. A question sent along with an upload waits for the first readable sheet.
 
@@ -101,7 +107,7 @@ sequenceDiagram
 
 A conversation with uploads is a session of the same id. Each session gets its own collection, `alis_session_<id>`.
 
-**Isolation.** Upload code has no way to name the curated collection: the name is built from a prefix, and a collision is refused. An automated test digests every curated point before and after, including vectors.
+**Isolation.** Upload code has no way to name the curated collection: the name is built from a prefix, and a collision is refused. An automated test digests every curated point before and after, including vectors. Answers search the session first, then take up to `curated_reference_k` (3) curated passages as reference, unless the request is limited to the uploaded document.
 
 **Citations.** Session citations read `uploaded-document: report.pdf p.2 sheet A1.1`, marked `(OCR)` when that's how it was read. Curated ones read `retrieved-from-kb: ...`. The UI lists them under separate headings, and the model is told an organization record isn't a fact about the uploaded project.
 

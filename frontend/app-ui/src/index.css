@@ -151,3 +151,31 @@
   .daylight-hero { animation: none !important; opacity: 0.5; }
   .light-follow { display: none !important; }
 }
+
+@layer components {
+  /* Dialog body scrollbar: thin, floated inside the rounded shell and inset from the top/bottom
+     corners, so a scrolling dialog never squares off its radius or lets the bar protrude past it.
+     Used by the shared on-demand dialogs (Connectors, Account, Review queue). */
+  .modal-scroll { scrollbar-width: thin; scrollbar-color: #343438 transparent; }
+  .modal-scroll::-webkit-scrollbar { width: 12px; }
+  .modal-scroll::-webkit-scrollbar-track { background: transparent; margin: 16px 0; }
+  .modal-scroll::-webkit-scrollbar-thumb {
+    background: #343438; border-radius: 999px;
+    border: 3px solid transparent; background-clip: padding-box;
+  }
+  .modal-scroll::-webkit-scrollbar-thumb:hover { background: #45454b; }
+
+  /* Form selects: one consistently inset chevron instead of the cramped native arrow.
+     appearance:none keeps the whole control clickable and native keyboard behaviour intact;
+     pair with pl-3 pr-9 for text padding and click area. Reusable across every <select>. */
+  .select-field {
+    -webkit-appearance: none; -moz-appearance: none; appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238a8a90' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+    background-size: 0.9rem;
+  }
+  .select-field:hover {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23c8c8cc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  }
+}

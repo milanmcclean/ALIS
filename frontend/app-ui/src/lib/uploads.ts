@@ -15,9 +15,12 @@ export function isStoredUnreadUpload(name: string): boolean {
   return name.toLowerCase().endsWith('.dwg')
 }
 
-export function uploadUrl(filename: string, conversationId?: string | null): string {
+// `capability` is declared only by an upload that creates its conversation: the server records it once as the
+// conversation's capability. A server that predates this ignores the parameter.
+export function uploadUrl(filename: string, conversationId?: string | null, capability?: string | null): string {
   const q = new URLSearchParams({ filename })
   if (conversationId) q.set('conversation_id', conversationId)
+  else if (capability) q.set('capability', capability)
   return `/api/uploads?${q.toString()}`
 }
 
@@ -521,6 +524,7 @@ function xhrRequest<T>(opts: {
 export function xhrResumableTransport<T>(opts: {
   token: string | null
   conversationId?: string | null
+  capability?: string | null // declared only when the upload creates its conversation
   makeXhr?: () => XhrLike
   stallMs?: number
 }): ResumableTransport<T> {
@@ -533,7 +537,10 @@ export function xhrResumableTransport<T>(opts: {
   }).promise
   const path = (uploadId: string) => `${base}/${encodeURIComponent(uploadId)}`
   return {
-    begin: (filename, total) => call('POST', base, STATUS_STALL_MS, { filename, total, conversation_id: opts.conversationId ?? null }),
+    begin: (filename, total) => call('POST', base, STATUS_STALL_MS, {
+      filename, total, conversation_id: opts.conversationId ?? null,
+      ...(!opts.conversationId && opts.capability ? { capability: opts.capability } : {}),
+    }),
     status: (uploadId) => call('GET', path(uploadId), STATUS_STALL_MS),
     put: (uploadId, offset, chunk, sha256, onProgress) => xhrRequest<ResumableInfo>({
       method: 'PUT', url: `${path(uploadId)}?offset=${offset}`, token, makeXhr, onProgress, body: chunk,

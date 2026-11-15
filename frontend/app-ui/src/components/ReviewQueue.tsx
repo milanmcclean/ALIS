@@ -81,7 +81,7 @@ function ReviewQueuePanel() {
   }
 
   return (
-    <div data-testid="review-queue" className="relative rounded-xl border border-line bg-paper overflow-hidden">
+    <div data-testid="review-queue" className="relative rounded-xl border border-line bg-paper overflow-y-auto max-h-[80vh] modal-scroll">
       <div className="p-7">
         <div className="label-caps">Needs review</div>
         <p className="mt-1 text-caption text-ink-3">Your flagged results. Opening one returns to that conversation. Nothing here is certified until you sign it off.</p>
@@ -90,7 +90,7 @@ function ReviewQueuePanel() {
         {!loading && !error && items.length === 0 && (
           <p className="mt-4 text-caption text-ink-3">Nothing flagged right now.</p>
         )}
-        <ul className="mt-4 flex flex-col gap-1 max-h-[46vh] overflow-y-auto">
+        <ul className="mt-4 flex flex-col gap-1">
           {items.map((item) => (
             <li key={item.message_id}>
               <button

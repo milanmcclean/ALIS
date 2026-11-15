@@ -68,6 +68,44 @@ export interface AccountRequest {
   username?: string
   display_name?: string
   email?: string
+  // The admin's archive: a flag on a completed request. Its state and values never change with it.
+  previous?: string
+  resolved_by_name?: string
+  archived?: boolean
+  archived_at?: number | null
+  archived_by?: string
+  archived_by_name?: string
+}
+
+export interface AccountRequestCounts {
+  pending: number
+  approved: number
+  rejected: number
+  expired: number
+  archived: number
+}
+
+export interface AccountRequestQuery {
+  state?: string
+  archived?: 'exclude' | 'only' | 'include'
+  kind?: string
+  user?: string
+  start?: number
+  end?: number
+}
+
+// What the deployment allows for external AI providers. Read-only: the switch is server configuration.
+export interface AdminAiProviders {
+  enabled: boolean
+  default_inference: string
+  managed_by: string
+  runtime_toggle: boolean
+  restart_required: boolean
+  setting: { name: string; on_value: string; present: boolean; service: string }
+  kinds: { id: string; label: string; description: string }[]
+  private_hosts: string[]
+  disclosure: string
+  usage: { users: { username: string; providers: number }[]; providers: number; stored_keys: number }
 }
 
 export interface RosterEntry {
@@ -145,4 +183,28 @@ export interface AdminConnector {
   disabled_by?: string | null
   created_at: number
   username: string
+}
+
+// A possible issue a plan review's vision read raised and the review did not keep. Unconfirmed; never a finding.
+export interface RejectedCandidate {
+  candidate_id: string
+  file: string
+  page: number
+  sheet?: string | null
+  claim: string
+  quote?: string | null
+  second_quote?: string | null
+  reason: string
+  reason_text: string
+  verifier_note?: string | null
+}
+
+export interface RejectedCandidates {
+  job_id: string | null
+  message_id: string
+  conversation_id: string
+  owner: string
+  vision: Record<string, unknown>
+  count: number
+  rejected_candidates: RejectedCandidate[]
 }

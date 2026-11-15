@@ -109,14 +109,16 @@ export const api = {
     conversationId: string | null | undefined,
     onProgress: (fraction: number) => void,
     onReconnecting?: (reconnecting: boolean) => void,
+    // the capability the upload is started under; recorded by the server when the upload creates the conversation
+    capability?: string | null,
   ) =>
     usesChunks(file.size)
       ? sendResumable<UploadAck>({
           conversationId,
           file, onProgress, onReconnecting,
-          transport: xhrResumableTransport<UploadAck>({ token: getToken(), conversationId }),
+          transport: xhrResumableTransport<UploadAck>({ token: getToken(), conversationId, capability }),
         })
-      : sendUpload<UploadAck>({ url: uploadUrl(file.name, conversationId), file, token: getToken(), onProgress }),
+      : sendUpload<UploadAck>({ url: uploadUrl(file.name, conversationId, capability), file, token: getToken(), onProgress }),
 
   settings: () => req<{ settings: Record<string, unknown> }>('GET', '/me/settings'),
   setSetting: (key: string, value: unknown) =>
@@ -168,12 +170,15 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, res.statusText)
     return res.blob()
   },
+  // A job that creates its conversation declares the capability it belongs to (always its own mode); the
+  // server records it once and from then on refuses a job of another capability in that conversation (409).
   submitJob: (mode: string, instruction: string, conversation_id?: string, files?: string[], run?: ChecklistRun | RefinementRun | PlanReviewRun) =>
     req<{ job_id: string; conversation_id: string }>('POST', '/jobs', {
       mode,
       instruction,
       conversation_id,
       files,
+      ...(conversation_id ? {} : { capability: mode }),
       ...run,
     }),
   jobStatus: (jobId: string) =>

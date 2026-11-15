@@ -5,14 +5,20 @@
 import { useEffect, useState } from 'react'
 import { api, ApiError } from '../api/client'
 import { assistantDisplayContent, failureRetryHint, parseJobFailure, parseTaskProgress } from '../lib/jobs'
+import { answerEvidence, attachmentStatus, evidenceSummary, parseAttachment, sheetRowLabel, type AnswerEvidence, type AttachmentView } from '../lib/evidence'
 import { citationLabel, groupCitations } from '../lib/uploads'
-import { coverageHeadline, filterFindings, groupFindingsBySheet, locationLabel, parsePlanReview, sheetGroupKey } from '../lib/plan-review'
+import {
+  checkStatusLabel, coverageHeadline, coverageLine, exportFilePrefix, exportLabel, extractionMethodLabel, filterFindings, groupFindingsBySheet,
+  locationLabel, parsePlanReview, sheetGroupKey, sheetResultLabel, type PlanReviewDetail,
+} from '../lib/plan-review'
 import { BRAND_NAME } from '../brand'
 import { useChat } from '../state/chat'
+import { Disclosure } from './Disclosure'
 import type { Citation, Message as Msg, ReviewItem } from '../types'
 
-// The marked-up plan a review made: fetched with the user's session, then saved by the browser.
-function AnnotatedPlan({ jobId }: { jobId: string }) {
+// The file a review exported: fetched with the user's session, then saved by the browser. Its label says what
+// the file really is (see exportLabel): "annotated plan" only when the review added marks to the sheets.
+function AnnotatedPlan({ jobId, detail }: { jobId: string; detail?: PlanReviewDetail }) {
   const [state, setState] = useState<'idle' | 'fetching' | 'gone'>('idle')
   async function save() {
     setState('fetching')
@@ -20,7 +26,7 @@ function AnnotatedPlan({ jobId }: { jobId: string }) {
       const url = URL.createObjectURL(await api.annotatedPlan(jobId))
       const a = document.createElement('a')
       a.href = url
-      a.download = `plan-review-${jobId.slice(0, 8)}.pdf`
+      a.download = `${exportFilePrefix(detail)}-${jobId.slice(0, 8)}.pdf`
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 10000)
       setState('idle')
@@ -28,11 +34,11 @@ function AnnotatedPlan({ jobId }: { jobId: string }) {
       setState('gone')
     }
   }
-  if (state === 'gone') return <p className="mt-4 text-caption text-ink-3">This annotated plan is no longer available.</p>
+  if (state === 'gone') return <p className="mt-4 text-caption text-ink-3">{detail?.exportKind ? 'This file is no longer available.' : 'This annotated plan is no longer available.'}</p>
   return (
     <button onClick={save} disabled={state === 'fetching'} data-testid="annotated-plan"
       className="mt-4 h-9 px-4 rounded-md border border-line text-caption text-ink hover:bg-surface/60 disabled:opacity-60 transition-colors focus-quiet">
-      {state === 'fetching' ? 'Preparing…' : 'Download the annotated plan (PDF)'}
+      {state === 'fetching' ? 'Preparing…' : exportLabel(detail)}
     </button>
   )
 }
@@ -72,9 +78,9 @@ export function Message({ message }: { message: Msg }) {
   const isUser = message.role === 'user'
   if (isUser) {
     return (
-      <div>
+      <div data-testid="message" data-role="user">
         <div className="label-caps mb-2.5">You</div>
-        <p className="text-ink text-body whitespace-pre-wrap">{message.content}</p>
+        <p className="text-ink text-body whitespace-pre-wrap break-words">{message.content}</p>
       </div>
     )
   }
@@ -82,16 +88,23 @@ export function Message({ message }: { message: Msg }) {
   const review = message.meta?.requires_human_review
   const provenance = message.meta?.provenance_summary
   const sources = (message.meta?.sources as unknown[] | undefined) ?? []
-  const cited = groupCitations(message.meta?.citations)
-  const hasCitations = cited.session.length + cited.curated.length + cited.unknown.length > 0
   const coverage = parsePlanReview(message.meta, message.content)
   const content = assistantDisplayContent(message)
+  // What a document upload was read into shows as a compact attachment; its long sheet, space and callout
+  // lists open on demand instead of filling the conversation.
+  const attachment = message.pending ? null : parseAttachment(message.meta?.raw)
+  const evidence = answerEvidence(content, message.meta?.citations, message.meta?.raw)
   const retryHint = failureRetryHint(message)
   const failure = parseJobFailure(message.meta?.failure)
+  // Announce EVERY failed answer to assistive tech, not only the ones that carry a structured failure object:
+  // a submission-time outage or an older BFF's plain "Job failed." has no structured failure, yet it replaces
+  // the aria-live PendingLine with a silent plain <div>, so a screen-reader user was never told the request
+  // failed. Key the alert off the failed status itself.
+  const isFailed = message.status === 'failed' || message.meta?.status === 'failed'
   const task = parseTaskProgress(message.task ?? message.meta?.raw)
 
   return (
-    <div>
+    <div data-testid="message" data-role="assistant">
       <div className="label-caps mb-2.5 flex items-center gap-2">
         <span className="inline-block w-3 h-px bg-ink-3" />
         {BRAND_NAME}
@@ -108,7 +121,9 @@ export function Message({ message }: { message: Msg }) {
         />
       ) : (
         <>
-          <div className="text-ink text-body whitespace-pre-wrap" role={failure ? 'alert' : undefined}>{content}</div>
+          {attachment
+            ? <AttachmentSummary attachment={attachment} record={content} provenance={provenance} />
+            : <div data-testid="answer-text" className="text-ink text-body whitespace-pre-wrap break-words" role={(failure || isFailed) ? 'alert' : undefined}>{content}</div>}
           {retryHint && (
             <div className="mt-2 flex flex-wrap items-center gap-3">
               <p className="text-caption text-ink-3">{retryHint}</p>
@@ -122,29 +137,11 @@ export function Message({ message }: { message: Msg }) {
           {coverage && <PlanReviewCoverage coverage={coverage} />}
 
           {typeof message.meta?.image_job === 'string' && <RefinedImage jobId={message.meta.image_job} />}
-          {typeof message.meta?.review_job === 'string' && <AnnotatedPlan jobId={message.meta.review_job} />}
+          {typeof message.meta?.review_job === 'string' && <AnnotatedPlan jobId={message.meta.review_job} detail={coverage?.detail} />}
 
           {review && <ReviewFlag messageId={message.id} />}
 
-          {(provenance || sources.length > 0 || hasCitations) && (
-            <div className="mt-6 pt-4 border-t border-line-soft flex flex-col gap-1.5">
-              {provenance && (
-                <div className="text-caption text-ink-3">
-                  <span className="label-caps mr-2.5">Provenance</span>
-                  {provenance}
-                </div>
-              )}
-              <CitationList title="From the uploaded document" items={cited.session} />
-              <CitationList title="Organization records, for reference" items={cited.curated} />
-              <CitationList title="Source not identified" items={cited.unknown} />
-              {sources.length > 0 && !hasCitations && (
-                <div className="text-caption text-ink-3">
-                  <span className="label-caps mr-2.5">Sources</span>
-                  {sources.length} referenced
-                </div>
-              )}
-            </div>
-          )}
+          {!attachment && <AnswerSources evidence={evidence} provenance={provenance} sourceCount={sources.length} />}
         </>
       )}
     </div>
@@ -179,11 +176,15 @@ function PlanReviewCoverage({ coverage }: { coverage: NonNullable<ReturnType<typ
       <p data-testid="plan-review-coverage-summary" className="mt-2 text-caption text-ink-2 leading-relaxed">
         {coverageHeadline(coverage)}
       </p>
+      {coverageLine(coverage) && (
+        <p data-testid="plan-review-coverage-line" className="mt-2 text-caption text-ink">{coverageLine(coverage)}</p>
+      )}
       {coverage.files.length > 0 && (
         <p data-testid="plan-review-files" className="mt-2 text-caption text-ink-3">
           Drawing set: {coverage.files.join(' · ')}
         </p>
       )}
+      {coverage.detail && <PlanReviewSheets detail={coverage.detail} />}
       {coverage.findings.length > 0 && (
         <input
           value={query}
@@ -249,11 +250,210 @@ function PlanReviewCoverage({ coverage }: { coverage: NonNullable<ReturnType<typ
   )
 }
 
+// An upload's result: one compact line saying what was indexed, with the sheets, the extracted fields and
+// the provenance behind a disclosure. It sits where the upload happened and is never repeated further down.
+const SHEET_PAGE = 60
+
+function AttachmentSummary({ attachment, record, provenance }: { attachment: AttachmentView; record: string; provenance?: string | null }) {
+  const [limit, setLimit] = useState(SHEET_PAGE)
+  const bits = [
+    attachment.spaces ? `${attachment.spaces} space${attachment.spaces === 1 ? '' : 's'}` : '',
+    attachment.callouts ? `${attachment.callouts} callout${attachment.callouts === 1 ? '' : 's'}` : '',
+  ].filter(Boolean)
+  return (
+    <div data-testid="attachment" className="border border-line bg-paper-2 rounded-lg px-4 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <span className="text-ink text-[0.9rem] min-w-0 break-words">{attachment.filename ?? 'Uploaded document'}</span>
+        <span data-testid="attachment-status" className="text-caption text-ink-2">{attachmentStatus(attachment)}</span>
+      </div>
+      <Disclosure
+        testid="attachment-details"
+        label="Details"
+        summary={['sheets', ...(attachment.flagged?.count ? ['why sheets are flagged'] : []), ...(bits.length ? ['extracted fields'] : []), 'provenance'].join(' · ')}
+        className="mt-2"
+      >
+        <div className="flex flex-col gap-4">
+          {attachment.summary && <p className="text-caption text-ink-2 leading-relaxed">{attachment.summary}</p>}
+          {attachment.sheets.length > 0 && (
+            <div>
+              <div className="label-caps mb-1.5">Sheets ({attachment.sheets.length})</div>
+              <ul data-testid="attachment-sheets" className="flex flex-col gap-1 max-h-56 overflow-y-auto pr-2">
+                {attachment.sheets.slice(0, limit).map((s) => (
+                  <li key={s.page} className="text-caption text-ink-2 flex gap-3">
+                    <span className="w-14 shrink-0 text-ink">{sheetRowLabel(s).number}</span>
+                    <span className="truncate">{sheetRowLabel(s).title}</span>
+                    {s.method === 'ocr' && <span className="text-ink-3 shrink-0">read by OCR</span>}
+                    {s.state !== 'indexed' && <span className="text-ink-3 shrink-0">{s.state === 'deferred' ? 'deferred' : s.state === 'failed' ? 'failed' : 'not read'}</span>}
+                  </li>
+                ))}
+              </ul>
+              {attachment.sheets.length > limit && (
+                <button type="button" onClick={() => setLimit(attachment.sheets.length)} className="mt-2 label-caps text-ink-3 hover:text-ink focus-quiet">
+                  Show all {attachment.sheets.length} sheets
+                </button>
+              )}
+            </div>
+          )}
+          {attachment.flagged && attachment.flagged.count > 0 && (
+            <div data-testid="attachment-flagged">
+              <div className="label-caps mb-1.5">Flagged ({attachment.flagged.count})</div>
+              {attachment.flagged.meaning && <p className="text-caption text-ink-2 leading-relaxed">{attachment.flagged.meaning}</p>}
+              {attachment.flagged.reasons.length > 0 && (
+                <ul className="mt-1.5 flex flex-col gap-1 max-h-40 overflow-y-auto pr-2">
+                  {attachment.flagged.reasons.map((r, i) => (
+                    <li key={`${r.where}-${i}`} className="text-caption text-ink-3 flex gap-3">
+                      <span className="w-14 shrink-0 text-ink-2">{r.where}</span>
+                      <span className="min-w-0 break-words">{r.message}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          <div>
+            <div className="label-caps mb-1.5">Extraction record{bits.length ? ` (${bits.join(', ')})` : ''}</div>
+            <div data-testid="attachment-record" tabIndex={0} className="max-h-64 overflow-y-auto pr-2 text-caption text-ink-2 whitespace-pre-wrap break-words rounded-sm focus-quiet">
+              {record}
+            </div>
+          </div>
+          {provenance && (
+            <div className="text-caption text-ink-3 break-words">
+              <span className="label-caps mr-2.5">Provenance</span>
+              {provenance}
+            </div>
+          )}
+        </div>
+      </Disclosure>
+    </div>
+  )
+}
+
+// The evidence behind one answer, attached to that answer: a single line by default, the full lists on
+// demand. Passages the answer quotes are "cited"; the rest were retrieved but not cited. When the answer
+// quotes none, they are listed as retrieved and nothing more is claimed about them.
+function AnswerSources({ evidence, provenance, sourceCount }: { evidence: AnswerEvidence; provenance?: string | null; sourceCount: number }) {
+  const listed = evidence.cited.length + evidence.retrieved.length + evidence.searched.length
+  if (!provenance && listed === 0 && sourceCount === 0) return null
+  // nothing to open: a short provenance note reads fine on its own line
+  if (listed === 0 && sourceCount === 0 && provenance && provenance.length <= 96) {
+    return (
+      <div data-testid="answer-provenance" className="mt-5 text-caption text-ink-3 break-words">
+        <span className="label-caps mr-2.5">Provenance</span>
+        {provenance}
+      </div>
+    )
+  }
+  const summary = evidenceSummary(evidence) || (sourceCount > 0 ? `${sourceCount} referenced` : 'provenance record')
+  const cited = groupCitations(evidence.cited)
+  const rest = groupCitations(evidence.retrieved)
+  return (
+    <Disclosure testid="answer-sources" label="Sources" summary={summary} className="mt-5">
+      <div className="flex flex-col gap-3 border-l border-line pl-4">
+        {evidence.attributable && (
+          <div data-testid="sources-cited" className="flex flex-col gap-1.5">
+            <div className="text-caption text-ink-2">Cited in this answer</div>
+            <CitationList title="From the uploaded document" items={cited.session} />
+            <CitationList title="Organization records, for reference" items={cited.curated} />
+            <CitationList title="Source not identified" items={cited.unknown} />
+          </div>
+        )}
+        {evidence.retrieved.length > 0 && (
+          <div data-testid="sources-retrieved" className="flex flex-col gap-1.5">
+            <div className="text-caption text-ink-2">
+              {evidence.attributable ? 'Retrieved, not cited in the answer' : 'Retrieved for this answer'}
+            </div>
+            <CitationList title="From the uploaded document" items={rest.session} />
+            <CitationList title="Organization records, for reference" items={rest.curated} />
+            <CitationList title="Source not identified" items={rest.unknown} />
+          </div>
+        )}
+        {evidence.searched.length > 0 && (
+          <div data-testid="sources-searched" className="flex flex-col gap-1.5">
+            <div className="text-caption text-ink-2">Searched, and nothing there answered this</div>
+            <ul className="text-caption text-ink-3 flex flex-col gap-0.5">
+              {Array.from(new Set(evidence.searched)).map((s) => <li key={s} className="break-words">{s}</li>)}
+            </ul>
+          </div>
+        )}
+        {provenance && (
+          <div data-testid="sources-provenance" className="text-caption text-ink-3 break-words">
+            <span className="label-caps mr-2.5">Provenance record</span>
+            {provenance}
+          </div>
+        )}
+      </div>
+    </Disclosure>
+  )
+}
+
+// What the review did with each sheet, and what it never does: behind a disclosure on the result itself.
+function PlanReviewSheets({ detail }: { detail: PlanReviewDetail }) {
+  if (!detail.sheets.length && !detail.notChecked.length && !detail.discarded) return null
+  const yes = (v: boolean | null) => (v === null ? 'not known' : v ? 'yes' : 'no')
+  const summary = [
+    detail.sheets.length ? `${detail.sheets.length} sheet${detail.sheets.length === 1 ? '' : 's'}` : '',
+    detail.notChecked.length ? 'what was not checked' : '',
+  ].filter(Boolean).join(' · ')
+  return (
+    <Disclosure testid="plan-review-sheet-coverage" label="Coverage by sheet" summary={summary} className="mt-3">
+      <div className="flex flex-col gap-4">
+        {detail.sheets.length > 0 && (
+          <div className="max-h-72 overflow-auto pr-2" tabIndex={0} role="group" aria-label="Coverage by sheet">
+            <table data-testid="plan-review-coverage-table" className="w-full text-caption text-ink-2 border-collapse">
+              <thead>
+                <tr className="text-left text-ink-3">
+                  {['Sheet', 'Read from', 'Indexed', 'Examined', 'Checked', 'Result'].map((h) => (
+                    <th key={h} scope="col" className="font-normal py-1 pr-3 border-b border-line whitespace-nowrap">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {detail.sheets.map((s) => (
+                  <tr key={s.key} data-testid="plan-review-coverage-row" className="align-top">
+                    <th scope="row" className="font-normal text-left py-1.5 pr-3 border-b border-line-soft">
+                      <span className="text-ink">{s.sheet ?? `Page ${s.page}`}</span>
+                      {s.title && <span className="block text-ink-3">{s.title}</span>}
+                      {s.checks.length > 0 && (
+                        <span className="block text-ink-3">
+                          {s.checks.map((c) => `${c.label}: ${checkStatusLabel(c.status)}${c.status === 'completed' ? ` (${c.examined} examined, ${c.findings} found)` : c.reason ? ` (${c.reason})` : ''}`).join(' · ')}
+                        </span>
+                      )}
+                      {s.limitations.map((l) => <span key={l} className="block text-ink-3">— {l}</span>)}
+                    </th>
+                    <td className="py-1.5 pr-3 border-b border-line-soft whitespace-nowrap">{extractionMethodLabel(s.method)}</td>
+                    <td className="py-1.5 pr-3 border-b border-line-soft whitespace-nowrap">{yes(s.indexed)}</td>
+                    <td className="py-1.5 pr-3 border-b border-line-soft whitespace-nowrap">{yes(s.examined)}</td>
+                    <td className="py-1.5 pr-3 border-b border-line-soft whitespace-nowrap">{yes(s.checked)}</td>
+                    <td className="py-1.5 border-b border-line-soft whitespace-nowrap">{sheetResultLabel(s.result)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {detail.notChecked.length > 0 && (
+          <div data-testid="plan-review-not-checked">
+            <div className="label-caps mb-1.5">Not checked</div>
+            <ul className="flex flex-col gap-1">
+              {detail.notChecked.map((line) => <li key={line} className="text-caption text-ink-3">— {line}</li>)}
+            </ul>
+          </div>
+        )}
+        {detail.discarded !== undefined && (
+          <p data-testid="plan-review-discarded" className="text-caption text-ink-3">
+            {detail.discarded} suggestion{detail.discarded === 1 ? '' : 's'} from the visual read {detail.discarded === 1 ? 'was' : 'were'} discarded after verification.
+          </p>
+        )}
+      </div>
+    </Disclosure>
+  )
+}
+
 function CitationList({ title, items }: { title: string; items: Citation[] }) {
   if (items.length === 0) return null
   const labels = Array.from(new Set(items.map(citationLabel)))
   return (
-    <div className="text-caption text-ink-3" data-testid={`citations-${items[0].scope === 'session' || items[0].scope === 'curated' ? items[0].scope : 'unknown'}`}>
+    <div className="text-caption text-ink-3 break-words" data-testid={`citations-${items[0].scope === 'session' || items[0].scope === 'curated' ? items[0].scope : 'unknown'}`}>
       <span className="label-caps mr-2.5">{title}</span>
       {labels.map((label, i) => (
         <span key={label} data-testid="citation-label">{i > 0 ? ' · ' : ''}{label}</span>
@@ -262,8 +462,10 @@ function CitationList({ title, items }: { title: string; items: Citation[] }) {
   )
 }
 
-// Calm, confident — a trust feature, not an alarm. Warm-stone accent edge. A saved result can be signed off here:
-// the decision is bound to the exact text reviewed, so a later change shows as needing review again.
+// Review, attached to the result it belongs to. While undecided it says plainly that review is required and
+// offers the decision. Once approved or rejected it becomes one persistent line (decision, reviewer, when, and
+// the start of the note) that opens to the exact record. This only displays the saved decision: the decision
+// itself is bound on the server to the exact text reviewed, and a later change shows as needing review again.
 function ReviewFlag({ messageId }: { messageId?: string }) {
   const [item, setItem] = useState<ReviewItem | null>(null)
   const [note, setNote] = useState('')
@@ -286,28 +488,50 @@ function ReviewFlag({ messageId }: { messageId?: string }) {
       setBusy(false)
     }
   }
-  const done = item && item.state !== 'pending' && !item.stale && item.decision
-  return (
-    <div data-testid="review-flag" className="mt-6 border border-line bg-paper-2 px-5 py-4 rounded-lg border-l-2 border-l-accent animate-fade-in">
-      <div className="flex items-center gap-2.5">
-        <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent" />
-        <span className="label-caps !text-ink">{done ? (item.state === 'approved' ? 'Reviewed and approved' : 'Reviewed and rejected') : 'Needs your review'}</span>
+  const decision = item && item.state !== 'pending' && !item.stale ? item.decision : null
+  if (item && decision) {
+    const approved = item.state === 'approved'
+    const when = new Date(decision.updated_at * 1000)
+    return (
+      <div data-testid="review-flag" data-review-state={item.state} className="mt-5 border-l-2 border-l-accent pl-4">
+        <Disclosure
+          testid="review-decision"
+          label={approved ? 'Reviewed and approved' : 'Reviewed and rejected'}
+          summary={
+            <span data-testid="review-state">
+              By {decision.reviewer_name} on {when.toLocaleDateString()}
+              {decision.note ? `: “${decision.note}”` : ''}
+            </span>
+          }
+        >
+          <dl data-testid="review-record" className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-caption">
+            <dt className="text-ink-3">Decision</dt>
+            <dd className="text-ink-2">{approved ? 'Approved' : 'Rejected'}</dd>
+            <dt className="text-ink-3">Reviewer</dt>
+            <dd className="text-ink-2">{decision.reviewer_name}</dd>
+            <dt className="text-ink-3">Recorded</dt>
+            <dd className="text-ink-2"><time dateTime={when.toISOString()}>{when.toLocaleString()}</time></dd>
+            <dt className="text-ink-3">Note</dt>
+            <dd data-testid="review-record-note" className="text-ink-2 whitespace-pre-wrap break-words">{decision.note || 'No note was left.'}</dd>
+          </dl>
+          <p className="mt-2 text-caption text-ink-3">The decision is tied to this exact result.</p>
+        </Disclosure>
       </div>
-      {done && item.decision ? (
-        <p data-testid="review-state" className="mt-2 text-caption text-ink-2 leading-relaxed">
-          By {item.decision.reviewer_name} on {new Date(item.decision.updated_at * 1000).toLocaleString()}
-          {item.decision.note ? `: "${item.decision.note}"` : '.'} The decision is tied to this exact result.
-        </p>
-      ) : (
-        <p className="mt-2 text-caption text-ink-2 leading-relaxed">
-          {item?.stale ? 'This result changed after it was signed off, so it needs review again. ' : ''}
-          This result is drafted to assist, not to certify. Confirm or correct it before it is relied
-          upon — nothing here is authoritative until you've reviewed it.
-        </p>
-      )}
-      {item && !done && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional)" data-testid="review-note"
+    )
+  }
+  return (
+    <div data-testid="review-flag" data-review-state="pending" className="mt-5 border border-line bg-paper-2 px-4 py-3 rounded-lg border-l-2 border-l-accent animate-fade-in">
+      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+        <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent self-center" />
+        <span className="label-caps !text-ink">Needs your review</span>
+        <span className="text-caption text-ink-2">
+          {item?.stale ? 'This result changed after it was signed off. ' : ''}
+          Drafted to assist, not to certify. Confirm or correct it before it is relied upon.
+        </span>
+      </div>
+      {item && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional)" data-testid="review-note" aria-label="Review note"
             className="flex-1 min-w-[160px] h-8 px-3 rounded-md bg-paper border border-line text-caption text-ink placeholder:text-ink-3 outline-none focus:border-line-strong" />
           <button onClick={() => decide('approved')} disabled={busy} data-testid="review-approve"
             className="h-8 px-3 rounded-md border border-line text-caption text-ink hover:bg-surface/60 disabled:opacity-50 transition-colors focus-quiet">Approve</button>

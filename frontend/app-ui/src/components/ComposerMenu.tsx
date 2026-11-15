@@ -5,6 +5,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CapabilityIcon, PlusIcon } from './icons'
 
+// Every row's icon sits in the same box, so the icons share a centre line and the labels a left edge.
+const ICON_BOX = 'shrink-0 w-[26px] h-[26px] flex items-center justify-center'
+
 type MenuMode = { id: string; label: string; hidden?: boolean }
 
 export function ComposerMenu<M extends MenuMode>({
@@ -132,7 +135,9 @@ export function ComposerMenu<M extends MenuMode>({
           data-testid="composer-menu"
           aria-label="Add to the message"
           onKeyDown={onMenuKeyDown}
-          className="absolute bottom-full left-0 mb-2 min-w-[14rem] z-20 py-1.5
+          // Sized to its longest row (w-max): the "+" wrapper it hangs from is only as wide as the
+          // button, so without an explicit width the labels would wrap at the minimum width.
+          className="absolute bottom-full left-0 mb-2 w-max min-w-[15rem] max-w-[calc(100vw-2rem)] z-20 py-1.5
                      rounded-lg border border-line bg-paper shadow-lift animate-fade-up origin-bottom"
         >
           <button
@@ -142,11 +147,11 @@ export function ComposerMenu<M extends MenuMode>({
             data-testid="composer-menu-upload"
             onClick={() => run(actions[0].onRun)}
             onMouseEnter={() => setFocusIndex(0)}
-            className="w-full flex items-center gap-3 px-3.5 py-2 text-left text-[0.9rem] text-ink-2
+            className="w-full flex items-center gap-3 px-3.5 py-2 text-left text-[0.9rem] whitespace-nowrap text-ink-2
                        hover:text-ink hover:bg-surface/60 focus:text-ink focus:bg-surface/60 outline-none"
           >
-            <PlusIcon size={16} />
-            <span>{actions[0].label}</span>
+            <span className={ICON_BOX}><PlusIcon size={18} /></span>
+            <span className="flex-1 min-w-0 truncate">{actions[0].label}</span>
           </button>
 
           {capabilities.length > 0 && (
@@ -168,12 +173,13 @@ export function ComposerMenu<M extends MenuMode>({
                     data-testid={`composer-menu-mode-${m.id}`}
                     onClick={() => run(() => onSelectMode(m))}
                     onMouseEnter={() => setFocusIndex(index)}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2 text-left text-[0.9rem] outline-none
+                    className={`w-full flex items-center gap-3 px-3.5 py-2 text-left text-[0.9rem] whitespace-nowrap outline-none
                       ${active ? 'text-ink' : 'text-ink-2'} hover:text-ink hover:bg-surface/60 focus:text-ink focus:bg-surface/60`}
                   >
-                    <span className="shrink-0"><CapabilityIcon id={m.id} /></span>
-                    <span className="flex-1">{m.label}</span>
-                    {active && <span aria-hidden className="text-ink-3 text-caption">Active</span>}
+                    <span className={ICON_BOX}><CapabilityIcon id={m.id} /></span>
+                    <span className="flex-1 min-w-0 truncate">{m.label}</span>
+                    {/* Every row reserves the indicator's column, so the menu keeps one width whichever is active. */}
+                    <span aria-hidden className={`shrink-0 ml-5 text-caption text-ink-2 ${active ? '' : 'invisible'}`}>Active</span>
                   </button>
                 )
               })}

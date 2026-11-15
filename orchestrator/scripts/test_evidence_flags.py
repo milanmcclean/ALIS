@@ -48,15 +48,34 @@ def run(flags, answer):
     return llm.prompt or "", res
 
 
-# tables ON, contract OFF: computes + injects, but does NOT verify (a wrong answer is not flagged by this engine).
-p, res = run({"evidence_tables_enabled": True, "evidence_contract_enabled": False}, WRONG)
-check("tables ON / contract OFF: the computed block is injected", "COMPUTED FROM THE SOURCE TABLE" in p)
-check("tables ON / contract OFF: the wrong answer is NOT flagged (verification is off)",
-      res.requires_human_review is False)
+# The earlier expectations here were: tables ON injects a "COMPUTED FROM THE SOURCE
+# TABLE" instruction block into the prompt; contract OFF delivers the model's wrong ranking unflagged; contract ON
+# delivers the wrong ranking flagged. That block leaked into user answers and a flagged wrong ranking was still a
+# wrong ranking shown to the user, so both are superseded:
+#   tables ON                -> the program computes the ranking; no instruction block exists;
+#   tables ON / contract OFF -> the model's wording cannot be checked, so the program-rendered result is delivered;
+#   tables ON / contract ON  -> the model's wording is delivered only if it passes the final check; a wrong
+#                               ranking is replaced by the program-rendered result.
+RIGHT_ORDER = ["Acoustic Treatment & Millwork", "Lighting Control", "Distributed Audio"]
 
-# tables ON, contract ON: computes + injects + verifies (the wrong answer is flagged).
+
+def is_computed(text):
+    at = [text.find(x) for x in RIGHT_ORDER]
+    return all(a >= 0 for a in at) and at == sorted(at) and "Display and Projection" not in text
+
+
+# tables ON, contract OFF: computes; the unchecked model wording is not used.
+p, res = run({"evidence_tables_enabled": True, "evidence_contract_enabled": False}, WRONG)
+check("tables ON / contract OFF: no instruction block in the prompt", "COMPUTED FROM THE SOURCE TABLE" not in p
+      and "EXACTLY" not in p)
+check("tables ON / contract OFF: the wrong model ranking is NOT delivered; the program-rendered result is",
+      is_computed(res.output), res.output[:160])
+check("tables ON / contract OFF: the delivered (computed) result is not flagged", res.requires_human_review is False)
+
+# tables ON, contract ON: computes + checks the final text (the wrong ranking is replaced, not merely flagged).
 p, res = run({"evidence_tables_enabled": True, "evidence_contract_enabled": True}, WRONG)
-check("tables ON / contract ON: the wrong answer IS flagged (verification on)", res.requires_human_review is True)
+check("tables ON / contract ON: the wrong ranking is REPLACED by the program-rendered result (check on)",
+      is_computed(res.output) and "deterministic-table check FAILED" in res.provenance.note, res.output[:160])
 
 # tables OFF, contract ON: nothing injected, nothing verified (the contract alone is a no-op here).
 p, res = run({"evidence_tables_enabled": False, "evidence_contract_enabled": True}, WRONG)

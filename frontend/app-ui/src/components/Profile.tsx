@@ -101,18 +101,46 @@ function ProfilePanel() {
     }
   }
 
+  const username = (user?.username ?? '').trim()
+  const email_ = (user?.email ?? '').trim()
+  const sameSignIn = Boolean(email_) && username.toLowerCase() === email_.toLowerCase()
+
   return (
-    <div data-testid="profile-panel" className="rounded-lg border border-line bg-paper-2 px-6 py-6">
+    <div data-testid="profile-panel" className="rounded-lg border border-line bg-paper-2 px-6 py-6 overflow-y-auto max-h-[80vh] modal-scroll">
       <div className="label-caps mb-4">Account</div>
-      <div className="text-[0.95rem] text-ink">{user?.display_name}</div>
-      <div className="text-caption text-ink-2 mt-1">{user?.username}</div>
-      <div className="text-caption text-ink-3 mt-0.5">{user?.email || 'No email on this account'}</div>
-      <div className="text-micro text-ink-3 mt-2">{user?.role === 'admin' ? 'Administrator' : 'Member'}</div>
+      <div data-testid="profile-identity">
+        <div className="text-[0.95rem] text-ink">{user?.display_name}</div>
+        {/* The username and the email are separate fields. An account registered by email has the
+            same value in both, so it is shown once and said to be both; otherwise each gets its label. */}
+        <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-caption">
+          {sameSignIn ? (
+            <>
+              <dt className="text-ink-3">Email</dt>
+              <dd className="text-ink-2 min-w-0">
+                <span data-testid="profile-email" className="break-all">{email_}</span>
+                <span className="block text-ink-3">Also your username.</span>
+              </dd>
+            </>
+          ) : (
+            <>
+              <dt className="text-ink-3">Username</dt>
+              <dd data-testid="profile-username" className="text-ink-2 min-w-0 break-all">{username}</dd>
+              <dt className="text-ink-3">Email</dt>
+              <dd data-testid="profile-email" className={`min-w-0 break-all ${email_ ? 'text-ink-2' : 'text-ink-3'}`}>
+                {email_ || 'None on this account'}
+              </dd>
+            </>
+          )}
+          <dt className="text-ink-3">Role</dt>
+          <dd data-testid="profile-role" className="text-ink-2">{user?.role === 'admin' ? 'Administrator' : 'Member'}</dd>
+        </dl>
+      </div>
 
       <div className="section-rule my-5" />
       <div className="label-caps mb-3">Display</div>
       <label className="flex items-center gap-3 text-caption text-ink-2">
-        <input type="checkbox" checked={sidebarCollapsed} onChange={toggleSidebar} data-testid="profile-sidebar" />
+        <input type="checkbox" checked={sidebarCollapsed} onChange={toggleSidebar} data-testid="profile-sidebar"
+          className="h-4 w-4 shrink-0 accent-accent [color-scheme:dark] focus-quiet" />
         Collapse the sidebar
       </label>
 

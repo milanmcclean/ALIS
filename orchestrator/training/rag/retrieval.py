@@ -67,7 +67,7 @@ def make_retriever(cfg: dict, embed_fn: Optional[Callable] = None):
         store.ensure_collection()
         ef = embed_fn or _make_ef(cfg)
         min_score = float(cfg.get("rag_min_score", 0.55))
-        return QdrantRetriever(store=store, embed_fn=ef, min_score=min_score, rerank_fn=make_llm_rerank(cfg))
+        return QdrantRetriever(store=store, embed_fn=ef, min_score=min_score, rerank_fn=make_llm_rerank(cfg), cfg=cfg)
     # stub path — lexical retriever over an empty store (safe default)
     from app.agents.core.researcher import Retriever
     return Retriever()
@@ -106,9 +106,13 @@ class QdrantRetriever:
     """
 
     def __init__(self, store, embed_fn: Callable[[list], list], min_score: float = 0.0,
-                 rerank_fn: Optional[Callable] = None):
+                 rerank_fn: Optional[Callable] = None, cfg: Optional[dict] = None):
         self.store = store
         self.embed_fn = embed_fn
+        # Kept so the default-off evidence flags (e.g. lexical_mutation_aware) can be read from the loaded
+        # config, not only the environment — flag(cfg, ...) checks the cfg key first. Without this the cfg-key
+        # mechanism documented in app.evidence.config was silently inert (self.cfg was never set).
+        self.cfg = cfg
         # Relevance floor: a cosine hit below this is treated as NO match, so an off-topic query
         # returns [] and the grounding layer REFUSES rather than surfacing weak, irrelevant chunks.
         # Measured on nomic-embed: on-topic tops ~0.62-0.69, off-topic ~0.44-0.52.
@@ -118,6 +122,7 @@ class QdrantRetriever:
         self._index_ids: dict = {}
         self._index_count = -1
         self._index_sig = None
+        self._index_session = False
         self._index_checked = 0.0
         self._index_lock = threading.Lock()
 
@@ -155,6 +160,10 @@ class QdrantRetriever:
                     self._index = LexicalIndex(Doc(pid, p.get("text") or "", p.get("source_relpath") or p.get("source") or "")
                                                for pid, p in points)
                     self._index_ids = {pid: i for i, (pid, _) in enumerate(points)}
+                    # A collection holding only a conversation's own uploads (every point is session-scoped). The
+                    # curated collection never is, so nothing about curated retrieval depends on this.
+                    self._index_session = bool(points) and all(
+                        (p or {}).get("source_scope") == "session" for _pid, p in points)
                     self._index_sig = sig
                     self._index_count = len(points)
             return self._index
@@ -217,7 +226,13 @@ class QdrantRetriever:
         # Asked about a named project, a passage that never mentions it isn't evidence, however well it fits:
         # another project's "main level: 5,800 SF" answers the words of the question and is simply wrong.
         within = set(named) if names and named else None
-        ranked = hybrid_rank(query, dense, index, pool=CANDIDATE_POOL, named_dense=named_dense, within=within)
+        # In a conversation's own upload, a word of the question that occurs nowhere in the upload (typically the
+        # user's name for the document: "the ROM", "the proposal") must not sink every passage below the lexical
+        # floor: the uploaded document would then drop out of its own conversation whenever the short question
+        # also scores under the cosine floor. The share is measured over the terms the upload does contain. A
+        # question none of whose terms occur in the upload still returns nothing.
+        ranked = hybrid_rank(query, dense, index, pool=CANDIDATE_POOL, named_dense=named_dense, within=within,
+                             known_only=self._index_session)
         # Always the store's current copy: a point removed since the index was built isn't returned here.
         wanted = ranked[:max(RERANK_CANDIDATES, k * 2)]
         current = {p.id: p for p in self.store.fetch([index.docs[r["i"]].id for r in wanted])}

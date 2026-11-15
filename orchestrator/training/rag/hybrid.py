@@ -173,10 +173,17 @@ class LexicalIndex:
             return flat
         return flat[self._densest(query, flat, size):][:size]
 
-    def coverage(self, query: str, i: int) -> tuple[float, float, float]:
+    def coverage(self, query: str, i: int, known_only: bool = False) -> tuple[float, float, float]:
         """How much of the question this passage holds, weighted so a rare term counts for more than a common
-        one: in its text or file path, in its file path alone, and as phrases of adjacent terms."""
+        one: in its text or file path, in its file path alone, and as phrases of adjacent terms.
+
+        ``known_only`` measures the share over the question's terms that occur SOMEWHERE in this collection. A
+        term no passage and no file name holds has the highest rarity weight there is, and counts against every
+        passage alike, so it cannot tell one passage from another. In a conversation's own upload that term is
+        usually the user's word for the document itself ("the ROM", "the proposal", "the report")."""
         terms = query_terms(query)
+        if known_only:
+            terms = [t for t in terms if self.df.get(t, 0) > 0]
         weights = {t: self.idf(t) for t in terms}
         whole = sum(weights.values()) or 1.0
         held = sum(w for t, w in weights.items() if self.body[i].get(t) or t in self.name[i])
@@ -197,7 +204,7 @@ def reciprocal_rank_fusion(*rankings: list, k: int = 60) -> dict:
 
 def hybrid_rank(query: str, dense: list[tuple[int, float]], index: LexicalIndex, *, pool: int = 50,
                 named_dense: Optional[list[tuple[int, float]]] = None, within: Optional[set] = None,
-                weights: Optional[dict] = None) -> list[dict]:
+                weights: Optional[dict] = None, known_only: bool = False) -> list[dict]:
     """Merge a dense list of (doc index, cosine) with the lexical list, and rerank the merged candidates.
 
     `named_dense` is the same vector search limited to named_docs(query). It finds a passage deep inside the
@@ -217,7 +224,7 @@ def hybrid_rank(query: str, dense: list[tuple[int, float]], index: LexicalIndex,
     bm25 = dict(lexical)
     out = []
     for i, rrf in fused.items():
-        held, named, phrased = index.coverage(query, i)
+        held, named, phrased = index.coverage(query, i, known_only=known_only)
         out.append({"i": i, "score": w["rrf"] * rrf / top + w["held"] * held + w["named"] * named + w["phrased"] * phrased,
                     "cosine": cosine.get(i), "bm25": bm25.get(i, 0.0), "held": held, "named": named, "phrased": phrased})
     out.sort(key=lambda r: (-r["score"], r["i"]))

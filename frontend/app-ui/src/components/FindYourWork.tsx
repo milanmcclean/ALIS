@@ -109,6 +109,7 @@ export function FindYourWork() {
           z-0 behind the z-10 content, above the panel bg) */}
       <div
         data-testid="search-watermark"
+        aria-hidden="true"
         className="pointer-events-none absolute -bottom-8 -right-4 z-0 opacity-[0.08] select-none"
       >
         <Mark width={420} />

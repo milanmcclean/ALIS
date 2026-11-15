@@ -2,6 +2,17 @@
 
 Two layers: a general **core** that does the thinking, and thin **task agents** that frame a job and delegate to it. The orchestrator never calls a model itself. Its control flow is deterministic: pick the agent, pick the retriever, run, record the status.
 
+ALIS is an **LLM-assisted, deterministically orchestrated multi-agent pipeline**. Models read, plan and write; code decides what runs, in what order, against which data. No model chooses a tool, opens a connection or widens what a request may read.
+
+## Why the control is deterministic
+
+- **Security and data-access boundaries.** The retriever a job gets, whether it may gather organization records, and whether anything may leave the network are fixed by code before any model runs. A prompt, including text injected through an uploaded document, can't change them.
+- **Mathematical correctness.** With the evidence checks on, rankings and totals over a table are computed by the program and checked against the stated total; the model only states them, and a contradiction is flagged ([below](#evidence-checks)).
+- **Reproducible execution.** The same job takes the same route, and each step's kind, tier and status are recorded in the result.
+- **Auditable source evidence.** Every value carries its provenance, and review decisions are bound to a hash of the bytes reviewed.
+
+This is a deliberate trade: the pipeline gives up open-ended tool use by the model in exchange for boundaries that hold regardless of what the model generates. A capability that needs a model to act on the outside world would reopen the threat model in [WEB-SEARCH-SECURITY.md](WEB-SEARCH-SECURITY.md#architecture-why-it-stays-sealed).
+
 ## The core (`app/agents/core/`)
 
 `solve(goal)` runs a plan through three agents. A result goes to review if any step was unverified, flagged, or ungrounded.
@@ -13,6 +24,8 @@ Two layers: a general **core** that does the thinking, and thin **task agents** 
 | **Executor** | Produces a step's output from the passages it was given | Ship a truncated or empty answer as finished. Both are flagged |
 
 `LLMClient` enforces two rules for all of them: reasoning models get a sufficient token floor, and leaked `<think>` monologue is stripped.
+
+Every extracted or retrieved value is a `ProvenancedValue`: the value plus method, confidence, source, and a verification state that starts `unverified`. Only a person changes that state.
 
 ## Task agents (`app/agents/tasks/`)
 
@@ -45,18 +58,20 @@ A checklist goes further: while any of a session's files is still being read it 
 
 ## Evidence checks
 
-`app/evidence/` holds deterministic checks the answer path can use, each behind its own flag, all off by default
-([DEPLOYMENT.md](DEPLOYMENT.md#configuration-points)):
+`app/evidence/` holds deterministic checks the answer path can use, each behind its own flag, all off by default in this source
+([DEPLOYMENT.md](DEPLOYMENT.md#configuration-points) maps each to its environment variable, such as `ALIS_EVIDENCE_TABLES`; [VALIDATION.md](../VALIDATION.md#evidence-by-feature) records which the deployment has turned on):
 
 | Flag | Effect |
 |---|---|
-| `deterministic_tables` | For a ranking, top-N or total over an uploaded table, the program parses the table (including two-column Low/High budgets, ranked by the High column) and computes the answer against the stated total, with each division shown; the Executor is told to state that block. It refuses, and the answer goes to review, when coverage is incomplete, the columns are ambiguous, a row is uncertain or a value can't be attributed |
-| `evidence_contract` | Checks, claim by claim, that the answer states the computed figures. A contradiction marks the answer for review |
+| `deterministic_tables` | For a ranking, top-N, total or percentage asked of an uploaded table, the program reads the whole uploaded document, parses the table (including two-column Low/High budgets, ranked by the High column, with the stated total taken from the High column by position) and computes the answer, with each division shown. The model still drafts; the draft is delivered only if it states the computed items in order, each with its own figure, and otherwise the program's own answer is delivered and says the draft wasn't used. It refuses, and the answer goes to review, when the table is incomplete or ambiguous, a row is uncertain or a value can't be attributed; a table with no stated total is computed and flagged. A calculation is made only when the user asks for one, and such a question brings in no curated passages |
+| `evidence_contract` | Checks, claim by claim, that the answer states the computed figures, each item with its own figure. A contradiction marks the answer for review |
 | `lexical_mutation_aware` | Invalidates the in-process BM25 index on any content change in a collection, not only on a change in its point count |
 | `direct_document` | Eligibility and evidence assembly for answering from a whole small document. Nothing routes to it yet |
 | `project_revision` | Project and revision identity, with ambiguity preserved. Nothing enforces it yet, and with no entitlement policy access is unchanged |
 
 `app/evidence/eval/` is a harness for scoring answers against reviewed keys, with a synthetic question set.
+
+Two final checks run on every Executor answer, whatever the flags: an answer that repeats the program's own instruction text is withheld and goes to review, and a money figure or percentage that appears in neither the passages nor the request is called out and goes to review.
 
 ## Rules agents can't opt out of
 

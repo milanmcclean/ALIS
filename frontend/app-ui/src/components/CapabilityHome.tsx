@@ -9,7 +9,7 @@
 // general_assist is no longer a sidebar capability; it survives only as the
 // home's routing target, so a restored general-assist conversation also lands
 // on <Landing/> here.
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useChat } from '../state/chat'
 import { useAuth } from '../state/auth'
 import { api } from '../api/client'
@@ -22,7 +22,8 @@ import type { ChecklistListing } from '../types'
 import { isAllowedUpload, isStoredUnreadUpload, UPLOAD_ACCEPT, UPLOAD_STORED_UNREAD, UPLOAD_TYPES_LABEL } from '../lib/uploads'
 import { Landing } from './Landing'
 import { ArchBackground } from './ArchBackground'
-import { CapabilityIcon } from './icons'
+import { Starters } from './Starters'
+import { CapabilityIcon, CaretIcon } from './icons'
 
 export function CapabilityHome() {
   const { mode } = useChat()
@@ -116,15 +117,25 @@ function ExtractionEntry() {
   )
 }
 
-// ── Plan Review — upload the plan, run the review; also shown at the foot of its conversation ──
-export function PlanReviewEntry({ collapsible = false }: { collapsible?: boolean } = {}) {
-  const { send, busy, messages, uploads, currentId, startUpload } = useChat()
+// The setup of the capability whose conversation is open, as one compact control in the header. It is the
+// same panel the capability starts from, reopened on demand: never appended to the conversation.
+export function CapabilitySetup() {
+  const { mode, messages, workspaceUploads } = useChat()
+  if (messages.length === 0 && workspaceUploads.length === 0) return null // the entry view is the setup
+  if (mode?.id === CHECKLIST_MODE) return <ChecklistEntry inHeader />
+  if (mode?.id === PLAN_REVIEW_MODE) return <PlanReviewEntry inHeader />
+  return null
+}
+
+// ── Plan Review — upload the plan, run the review; reopened from the header of its conversation ──
+export function PlanReviewEntry({ inHeader = false }: { inHeader?: boolean } = {}) {
+  const { send, busy, messages, workspaceUploads, currentId, startUpload } = useChat()
   const inputRef = useRef<HTMLInputElement>(null)
   const [error, setError] = useState<string | null>(null)
   const hasDocuments = conversationHasDocuments(messages)
-  const reading = readingDocuments(uploads, currentId)
+  const reading = readingDocuments(workspaceUploads, currentId)
   const blocker = !hasDocuments ? 'Upload the plan first.' : reading ? 'The plan is still being read.' : null
-  const collapse = useSetupCollapse(messages.length > 0)
+  const setup = useSetupPanel()
   const summary = blocker ?? 'Plan uploaded · ready to review'
 
   async function onFile(file: File) {
@@ -133,6 +144,7 @@ export function PlanReviewEntry({ collapsible = false }: { collapsible?: boolean
       setError('Plan review reads PDF drawings. Please choose a PDF.')
       return
     }
+    setup.close() // the upload's progress shows in the conversation
     await startUpload(file)
   }
 
@@ -151,7 +163,7 @@ export function PlanReviewEntry({ collapsible = false }: { collapsible?: boolean
           {hasDocuments ? 'Add another PDF' : 'Upload the plan (PDF)'}
         </button>
         <button
-          onClick={() => send("Review this conversation's plan.", undefined, PLAN_REVIEW_MODE, undefined, { run_review: true })}
+          onClick={() => { setup.close(); void send("Review this conversation's plan.", undefined, PLAN_REVIEW_MODE, undefined, { run_review: true }) }}
           disabled={!!blocker || busy}
           data-testid="plan-review-run"
           className="h-10 px-4 rounded-md bg-ink text-paper text-caption disabled:opacity-40 transition-opacity focus-quiet"
@@ -170,19 +182,18 @@ export function PlanReviewEntry({ collapsible = false }: { collapsible?: boolean
     </div>
   )
 
-  if (!collapsible) return panel
+  if (!inHeader) return panel
   return (
-    <SetupDisclosure testid="plan-review-setup" label="Plan Review setup" summary={summary}
-      open={collapse.open} onToggle={collapse.toggle}>
+    <SetupControl testid="plan-review-setup" label="Plan Review setup" summary={summary} panel={setup}>
       {panel}
-    </SetupDisclosure>
+    </SetupControl>
   )
 }
 
 // ── Checklist Drafting — choose a checklist, use the conversation's documents, run ──
-// Also shown at the foot of a conversation in this capability, to run one against what's been uploaded.
-export function ChecklistEntry({ collapsible = false }: { collapsible?: boolean } = {}) {
-  const { send, busy, messages, uploads, currentId, startUpload, checklistId, setChecklistId } = useChat()
+// Reopened from the header of a conversation in this capability, to run one against what's been uploaded.
+export function ChecklistEntry({ inHeader = false }: { inHeader?: boolean } = {}) {
+  const { send, busy, messages, workspaceUploads, currentId, startUpload, checklistId, setChecklistId } = useChat()
   const { user } = useAuth()
   const inputRef = useRef<HTMLInputElement>(null)
   const [listing, setListing] = useState<ChecklistListing | null>(null)
@@ -213,9 +224,9 @@ export function ChecklistEntry({ collapsible = false }: { collapsible?: boolean 
   const list = visibleChecklists(allList, dismissed)   // a real checklist is never hidden; dismissed examples are
   const checklist = chosenChecklist(list, checklistId)
   const hasDocuments = conversationHasDocuments(messages)
-  const reading = readingDocuments(uploads, currentId)
+  const reading = readingDocuments(workspaceUploads, currentId)
   const blocker = checklistBlocker({ checklist, hasDocuments, reading })
-  const collapse = useSetupCollapse(messages.length > 0)
+  const setup = useSetupPanel()
   const summary = `${checklist ? checklist.title : 'No checklist chosen'} · ${hasDocuments ? "using this conversation's documents" : 'no documents yet'}`
 
   async function onFile(file: File) {
@@ -225,11 +236,13 @@ export function ChecklistEntry({ collapsible = false }: { collapsible?: boolean 
       return
     }
     if (isStoredUnreadUpload(file.name)) setUploadError(UPLOAD_STORED_UNREAD)
+    else setup.close()
     await startUpload(file) // progress and any refusal show in the conversation
   }
 
   async function run() {
     if (!checklist || blocker) return
+    setup.close() // the result is what to look at next
     await send(checklistInstruction(checklist), undefined, CHECKLIST_MODE, undefined, {
       checklist_id: checklist.checklist_id,
       draft_narrative: withNote,
@@ -253,14 +266,14 @@ export function ChecklistEntry({ collapsible = false }: { collapsible?: boolean 
           {list.map((c) => {
             const on = c.checklist_id === checklist?.checklist_id
             return (
-              <div key={c.checklist_id} className="flex items-stretch gap-2">
+              <div key={c.checklist_id} className="flex flex-col sm:flex-row items-stretch gap-2">
                 <button
                   onClick={() => setChecklistId(c.checklist_id)}
                   aria-pressed={on}
                   className={`flex-1 text-left rounded-lg border px-4 py-3 transition-all duration-250 ease-glide focus-quiet
                     ${on ? 'border-ink bg-surface' : 'border-line bg-paper-2/50 hover:bg-paper-2 hover:border-line-strong'}`}
                 >
-                  <span className="flex items-center gap-2">
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="text-[0.9rem] text-ink">{c.title}</span>
                     {c.example && (
                       <span className="label-caps text-ink-3 border border-line rounded-full px-2 py-0.5 !tracking-wide1">
@@ -277,7 +290,7 @@ export function ChecklistEntry({ collapsible = false }: { collapsible?: boolean 
                     data-testid={`dismiss-example-${c.checklist_id}`}
                     onClick={() => dismissExample(c.checklist_id)}
                     aria-label={`Dismiss the ${c.title} example`}
-                    className="shrink-0 px-3 rounded-lg border border-line text-caption text-ink-3 hover:text-ink hover:border-line-strong transition-colors focus-quiet"
+                    className="shrink-0 self-end sm:self-auto px-3 py-1.5 sm:py-0 rounded-lg border border-line text-caption text-ink-3 hover:text-ink hover:border-line-strong transition-colors focus-quiet"
                   >
                     Dismiss
                   </button>
@@ -349,51 +362,35 @@ export function ChecklistEntry({ collapsible = false }: { collapsible?: boolean 
     </div>
   )
 
-  if (!collapsible) return panel
+  if (!inHeader) return panel
   return (
-    <SetupDisclosure testid="checklist-setup" label="Checklist Drafting setup" summary={summary}
-      open={collapse.open} onToggle={collapse.toggle}>
+    <SetupControl testid="checklist-setup" label="Checklist Drafting setup" summary={summary} panel={setup}>
       {panel}
-    </SetupDisclosure>
+    </SetupControl>
   )
 }
 
 // ── Grounded Q&A — archive query (RAG Spark-gated) + general model Q&A ───────
-const KNOWLEDGE_EXAMPLES = [
-  'What does the corpus say about revision control?',
-  'Summarize how past projects handled this requirement.',
-  'Which documents mention the retention schedule?',
-]
-
 function KnowledgeEntry() {
   return (
-    <div className="w-full flex flex-col gap-5">
-      <ExampleEntry
-        note="Answers come from the organization's archive, with the documents they came from. If nothing there answers the question, it says so rather than guess."
-        heading="Try asking"
-        examples={KNOWLEDGE_EXAMPLES}
-      />
+    <div className="w-full flex flex-col items-center gap-5">
+      <HonestNote>
+        Answers come from the organization's archive, with the documents they came from. If nothing there answers
+        the question, it says so rather than guess.
+      </HonestNote>
+      <Starters surface="knowledge_qa" heading="Try asking" layout="list" />
     </div>
   )
 }
 
 // ── Research — open-ended synthesis ──────────────────────────────────────────
-const RESEARCH_EXAMPLES = [
-  'Compare the approaches taken across the corpus on a single topic.',
-  'Trace how a requirement changed across document revisions.',
-  'List open questions the corpus does not answer.',
-]
-
 function ResearchEntry() {
   return (
     <div className="w-full flex flex-col gap-4">
       <p className="text-caption text-ink-3" data-testid="research-web-disabled">
         This compares documents in the organization's archive. Web search is not enabled here, and placeholder web results are not shown as current research.
       </p>
-      <ExampleEntry
-        heading="Start a line of research"
-        examples={RESEARCH_EXAMPLES}
-      />
+      <Starters surface="research" heading="Start a line of research" layout="list" />
     </div>
   )
 }
@@ -464,7 +461,7 @@ function RenderingEntry() {
               value={refinement}
               onChange={(e) => setRefinement(e.target.value)}
               data-testid="refinement-type"
-              className="h-9 px-3 rounded-md bg-paper-2 border border-line text-caption text-ink focus-quiet"
+              className="h-9 pl-3 pr-9 rounded-md bg-paper-2 border border-line text-caption text-ink focus-quiet select-field"
             >
               <option value="photoreal">Photoreal</option>
               <option value="relight">Relight</option>
@@ -533,70 +530,75 @@ function AddonSignpost() {
 }
 
 // ── shared primitives ────────────────────────────────────────────────────────
-function ExampleEntry({ note, heading, examples }: { note?: string; heading: string; examples: string[] }) {
-  const { setDraft, focusComposer } = useChat()
-  return (
-    <div className="w-full flex flex-col items-center gap-5">
-      {note && <HonestNote>{note}</HonestNote>}
-      <div className="w-full">
-        <div className="label-caps mb-2 text-center">{heading}</div>
-        <div className="flex flex-col gap-2">
-          {examples.map((ex) => (
-            <button
-              key={ex}
-              onClick={() => { setDraft(ex); focusComposer() }}
-              className="w-full text-left rounded-lg border border-line bg-paper-2/50 px-4 py-3 text-[0.9rem] text-ink-2
-                         hover:text-ink hover:bg-paper-2 hover:border-line-strong transition-all duration-250 ease-glide focus-quiet"
-            >
-              {ex}
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
-  )
+// The setup of a capability whose conversation is open: a compact, stable control in the header. The panel
+// opens beneath the header, over the top of the conversation, and never becomes part of it, so the newest
+// answer is not pushed around and no form trails after it. Closed, it shows a one-line summary of the setup.
+// Closing only hides the panel: the selected checklist, the uploaded documents and the whole conversation
+// live in the shared store and are never touched; the panel stays mounted, so what is toggled inside it holds.
+function useSetupPanel(): { open: boolean; toggle: () => void; close: () => void } {
+  const [open, setOpen] = useState(false)
+  const toggle = useCallback(() => setOpen((v) => !v), [])
+  const close = useCallback(() => setOpen(false), [])
+  return { open, toggle, close }
 }
 
-// A collapsible setup panel for a capability shown at the FOOT of its conversation. When a workflow is
-// beginning (no messages yet) the full setup is open; once the conversation has turns it collapses to a
-// compact one-line summary so the newest answer stays readable, with an obvious, keyboard-operable control
-// to reopen it. Collapsing only hides the panel — the selected checklist, uploaded documents, and all
-// conversation state live in the shared store and are never touched.
-function useSetupCollapse(begun: boolean): { open: boolean; toggle: () => void } {
-  const [open, setOpen] = useState(!begun)
-  const touched = useRef(false)
-  useEffect(() => {
-    if (!touched.current) setOpen(!begun) // follow the conversation until the user decides for themselves
-  }, [begun])
-  return { open, toggle: () => { touched.current = true; setOpen((v) => !v) } }
-}
-
-function SetupDisclosure(
-  { label, summary, testid, open, onToggle, children }:
-  { label: string; summary: string; testid?: string; open: boolean; onToggle: () => void; children: React.ReactNode },
+function SetupControl(
+  { label, summary, testid, panel, children }:
+  { label: string; summary: string; testid: string; panel: { open: boolean; toggle: () => void; close: () => void }; children: React.ReactNode },
 ) {
   const panelId = useId()
+  const root = useRef<HTMLDivElement>(null)
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const { open, close } = panel
+
+  useEffect(() => {
+    if (!open) return
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return
+      close()
+      toggleRef.current?.focus()
+    }
+    function onDown(e: PointerEvent) {
+      if (root.current && e.target instanceof Node && !root.current.contains(e.target)) close()
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', onDown)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('pointerdown', onDown)
+    }
+  }, [open, close])
+
   return (
-    <div data-testid={testid} className="w-full text-left rounded-xl border border-line bg-paper-2/40">
+    <div ref={root} data-testid={testid} className="ml-auto shrink-0 flex items-center gap-3">
+      <span data-testid={`${testid}-summary`} className="hidden lg:block max-w-[22rem] truncate text-caption text-ink-3">{summary}</span>
       <button
+        ref={toggleRef}
         type="button"
-        onClick={onToggle}
+        onClick={panel.toggle}
         aria-expanded={open}
         aria-controls={panelId}
-        data-testid={testid ? `${testid}-toggle` : undefined}
-        className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-xl hover:bg-paper-2/60 transition-colors focus-quiet"
+        aria-label={label}
+        title={summary}
+        data-testid={`${testid}-toggle`}
+        className={`shrink-0 h-9 px-3.5 rounded-md border text-caption flex items-center gap-2 transition-colors duration-250 ease-glide focus-quiet
+          ${open ? 'border-ink text-ink bg-surface' : 'border-line text-ink-2 hover:text-ink hover:border-line-strong'}`}
       >
-        <span className="flex flex-col min-w-0 text-left">
-          <span className="text-[0.9rem] text-ink">{label}</span>
-          {!open && <span className="mt-0.5 text-caption text-ink-3 truncate">{summary}</span>}
-        </span>
-        <span className="shrink-0 label-caps text-ink-3">
-          {open ? 'Hide setup' : 'Set up'}
-          <span aria-hidden className="ml-1 inline-block">{open ? '▲' : '▾'}</span>
-        </span>
+        Setup
+        <CaretIcon open={open} />
       </button>
-      <div id={panelId} hidden={!open} className="px-4 pb-4 pt-3 border-t border-line">
-        {children}
+      {/* Laid over the top of the conversation, between the header and the composer: it never covers the
+          composer, and scrolls inside itself when the window is short. Only the panel takes pointer input. */}
+      <div
+        id={panelId}
+        hidden={!open}
+        role="region"
+        aria-label={label}
+        className="absolute inset-x-0 top-16 bottom-0 z-20 px-3 md:px-8 pt-3 pointer-events-none"
+      >
+        <div className="pointer-events-auto mx-auto max-w-reading max-h-[calc(100%-12rem)] overflow-y-auto rounded-lg border border-line-strong bg-paper px-5 py-5 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.9)]">
+          {children}
+        </div>
       </div>
     </div>
   )

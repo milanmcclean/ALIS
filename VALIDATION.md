@@ -7,12 +7,34 @@ the repository.
 
 | Level | Compute node | Front-end host |
 |---|---|---|
-| Installed | Yes: release `156b30b`, then the model unload endpoint (2026-11-11) and the source-isolation, evidence and answer-path changes (2026-11-12) from these sources, and the Qdrant open-file limit ([below](#production-installation)) | Yes: the `156b30b` package, then the back end and UI from these sources, updated last on 2026-11-12 ([below](#production-installation)) |
-| Health verified | Yes, at installation | Yes, at each installation, and again each time the compute release changed |
-| Automated tests | `./build.sh --qualify` passes in CI | The same run |
+| Installed | Yes: release `156b30b`, then changes from these sources applied in place on 2026-11-11 and 2026-11-12, and the release of 2026-11-14 ([below](#production-installation)) | Yes: the `156b30b` package, then the back end, Admin Console and UI from these sources, updated last on 2026-11-14 ([below](#production-installation)) |
+| Health verified | Yes, at each installation, last on 2026-11-14 | Yes, at each installation, last on 2026-11-14 |
+| Automated tests | `./build.sh --qualify` runs in CI on Linux, and locally on macOS. Every suite passes except two checks of the dialog suite, which fail on a defect installed since 2026-11-12 and stay failing until it is fixed ([known defects](docs/LIMITATIONS.md#known-defects)) | The same run |
 | Hardware and model qualified | **G1–G5 passed** on 2026-11-10, G1 on release `73425a2` and G2–G5 on release `3923f1e`, each once, on synthetic inputs. The lower vLLM memory setting once proposed was measured on 2026-11-11 (G6) and is unsupported; 0.75 stays the only setting that serves | The Windows shell is not qualified |
-| Production-ready | **Not claimed.** The gates show each model and path works once on the node; the limits in the [README](README.md#known-limitations) still apply | The same |
+| Owner acceptance | **Open** for the release of 2026-11-14: five areas passed in the owner's browser testing and eight are failed or incomplete ([owner acceptance](#owner-acceptance-2026-11-14)) | The same |
+| Production-ready | **Not claimed.** The gates show each model and path works once on the node; the limits in [docs/LIMITATIONS.md](docs/LIMITATIONS.md) still apply | The same |
 | Public-facing ready | **No** | **No** |
+
+## Verification by component
+
+| Component | Status |
+|---|---|
+| Orchestrator, parser, agents, retrieval | Prior hardware commissioning with real models and a real document set. Offline `./build.sh` covers parser, agents, and retrieval. Gates G1–G5 have since passed on the installed releases, each once |
+| Ingestion, OCR, embedding, grounded query | Prior throwaway-copy run on the target hardware, with the curated index proven unchanged by digest. Not a current OCR-job or embedding-job pass |
+| Browser to BFF to orchestrator | Prior tunnel run through the front-end host's UI and BFF: sign-in, capabilities, plan review, model switching, and the admin console. Automated BFF two-user owner-scoping exists; that is not complete multi-user security acceptance |
+| Security negatives | Automated, with a real server and real HTTP where it matters |
+| Compute node deployment | **Installed:** release `156b30b` with the model unload endpoint (2026-11-11), the source-isolation, evidence and answer-path changes and the maintenance and reliability changes (2026-11-12), and the release of 2026-11-14 applied in place, one orchestrator, background runner disabled. At each installation, health checks passed, the job dispatcher was serving, and the Redis queues, job records and curated collection were unchanged; G1–G5 passed on the releases before it, whose runtime it keeps ([below](#production-installation)) |
+| Front-end host deployment | **Installed** on the target WSL2/Ubuntu 26.04 host, on the existing account database, which was migrated in place. At installation, the UI and the UI API answered health checks, the SQLite integrity check passed, and existing accounts and data were kept. The UI API reaches the installed compute node with its service token. Session expiry, the connector and provider back end and the corrected UI were installed on 2026-11-11, UI updates on 2026-11-12, and the back end, Admin Console and UI of the 2026-11-14 release. **Not yet validated** over the office LAN or end to end |
+| Native shell | Installer builds; **not yet verified** on a client workstation |
+| Windows scripts | The LAN script's mirrored networking and boot task have run on the target; the result is **not yet validated from a second PC**. The install launcher, portproxy path, and client scripts have **never yet run** |
+| Web-search airlock | Pipeline tested. **Not offered in the app:** the route answers 503 unless enabled, and when enabled it still runs a placeholder provider, so the UI doesn't show it |
+| Output quality | **Not yet judged by a domain reviewer** on the current model tier |
+| Uploaded-document answers | **Installed and in use** (2026-11-12): an unreadable uploaded document fails closed, a document-only request gathers no organization records, list and "what isn't specified" questions see the whole document, and a missing specification gets an "examined, not specified" reply. Tested offline over the real retrievers; one real-model check per change on the compute node |
+| Evidence modules | **Three enabled** in the deployment (2026-11-12): deterministic table ranking and totals, the evidence contract, and mutation-aware lexical invalidation. All are off by default in this source. Direct-document answers and project/revision authorization are installed but **not active**. Unit and integration suites; one real-model budget check on the compute node ([below](#evidence-by-feature)) |
+| Model load and unload, connectors, external providers | **Mostly simulated.** Admin load/unload ran against a stub node and a simulated model server; on the compute node, the node API loaded and unloaded two real models, but not yet from the console. The MCP transport ran against disposable servers, and no deployment has one configured. Providers ran against a local mock, never a real provider account ([below](#evidence-by-feature)) |
+| Job queue, cancel, crash recovery | HTTP jobs have one owner each, are reconciled, and are never re-run automatically ([job lifecycle](docs/ARCHITECTURE.md#job-lifecycle)). Tested with real processes, killed workers, Redis stalls and concurrent submissions. The queue runner's claim-generation fencing is tested separately: the previous live-claim stall duplicate (LEASE-1), upload-strand, and claim-strand cases pass. The runner remains off, as installed. All of this ran on disposable Redis; production jobs are not part of the installation evidence |
+| Hardware/model gates G1–G5 | **All five passed** on 2026-11-10, each once, on synthetic inputs ([below](#hardware-and-model-gates-g1g6)): G1 a Qwen3 30B answer grounded in the index, with citations; G2 a Qwen3-VL read of a synthetic title block; G3 Nemotron-Parse OCR of a synthetic PDF through the upload path; G4 embedding a disposable corpus and searching it; G5 Nemotron 120B started on vLLM at the documented memory setting and answered once. Chat models are not implied resident; vLLM is not part of the installed application's routing, and the lower memory setting once proposed for it was measured on 2026-11-11 and refused by vLLM, so 0.75 stays the only supported setting (G6) |
+| Multi-step research mode, checklist drafting through the queue | **Not recorded** here against the production models. Offline suites cover both; a queued checklist-drafting job hasn't run end to end in production |
 
 ## Evidence by feature
 
@@ -24,7 +46,7 @@ service.
 | Session expiry, sign-out everywhere | BFF suite on disposable databases. The `last_seen` migration was rehearsed on a copy of a production-shaped database: accounts, passwords, sessions and settings were kept, and the old query still resolved | Installed on the front-end host, 2026-11-11 |
 | Admin model load/unload; orchestrator `POST /models/unload` | BFF suite against a stub node; orchestrator suite against a simulated model server. On the compute node, the node API loaded and unloaded two real models (Qwen3 30B and Qwen3-VL), confirmed from the model runtime, with the weights kept | Installed on both hosts. Loading or unloading from the admin console, through the front-end host, isn't recorded |
 | MCP transport and connector probe | Disposable stdio servers: environment isolation, oversized and unterminated output, process-group cleanup, cancellation | Installed with no transport configured, so the probe reports none |
-| External AI providers | Simulated: a local mock provider over real HTTP, with the opt-in and the destination guard. Never a real provider account | The BFF with the opt-in and the destination guard is installed, with providers off. The installed UI predates the "turned off" state, so it still shows the add form ([correspondence](#source-correspondence)) |
+| External AI providers | Simulated: a local mock provider over real HTTP, with the opt-in and the destination guard. Never a real provider account | The BFF with the opt-in and the destination guard is installed, with providers off. Since 2026-11-12 the installed UI says providers are turned off and offers no add form; since 2026-11-14 the Admin Console shows the setting read-only. The deployment hasn't turned providers on |
 | Composer menu, kept dismissals, shared background, model and role labels, connectors page | UI unit tests and browser suites against the real BFF | Installed on the front-end host, 2026-11-11, under the deployment's own branding; accepted visually by the owner |
 | Web search answers 503 | BFF suite | Installed on the front-end host |
 | An unavailable uploaded document fails closed | Orchestrator suites over the real retrievers with a failing session store: the answer is an actionable "couldn't read the document" result flagged for review, never organization records in its place | Installed and in use, 2026-11-12 |
@@ -39,13 +61,46 @@ service.
 | Project and revision identity (`ALIS_EVIDENCE_PROJECT_REVISION`) | Unit suites: an ambiguous revision is reported, never chosen; with no entitlement policy, access is unchanged | Installed, **not active**: nothing enforces it, and no entitlement policy exists |
 | Evaluation harness | Unit suite on the synthetic question set | Installed; not a production measure |
 | Checklist examples: no forced selection, start without one, per-user dismissal kept in the browser | UI unit tests | Installed on the front-end host, 2026-11-12 |
-| Collapsible setup panel in checklist drafting and plan review | Render test of the real components; UI unit tests | Installed on the front-end host, 2026-11-12. **Not yet accepted** in a signed-in browser session |
-| Dialogs fit short screens | Browser suite at 1366×768 and 1280×720 against the real BFF | Installed on the front-end host, 2026-11-11 |
+| Setup out of the way once a conversation has begun | Browser acceptance suites against the real BFF: it collapses, reopens by mouse and keyboard, and keeps the selection; UI unit tests | A collapsible panel was installed on 2026-11-12, replaced on 2026-11-14 by a setup control in the capability header |
+| Dialogs fit short screens | Browser suite at 1366×768 and 1280×720 against the real BFF | Installed on the front-end host, 2026-11-11. Since 2026-11-12 the Account panel scrolls on its own, and the suite's two Account checks fail ([known defects](docs/LIMITATIONS.md#known-defects)) |
 | Qdrant open-file limit (65,536) | Recreating the container and creating, writing, searching and deleting a disposable collection | Installed on the compute node, 2026-11-12 |
+| Session tokens stored as digests | BFF suites on disposable databases: a stored digest presented as a token is refused, and sign-out and sign-out everywhere act on the digest | Installed on the front-end host, 2026-11-12: existing sessions ended once |
+| Connector URL host check; source-access refusals without paths | BFF suites | Installed on the front-end host, 2026-11-12 |
+| Bounded upload retries and quarantine | Orchestrator suites with the real worker against contended and never-released leases, across a restart | Installed on the compute node, 2026-11-12 |
+| `/health` during a Redis stall | Orchestrator suite that pauses a disposable Redis | A first version was installed on 2026-11-12; the bounded version on 2026-11-14 |
+| Program-computed calculations; withheld instruction text; feedback and password replies | Orchestrator suites through the real task agents, retrievers and table engine with a scripted model, and a hostile-input suite. On the compute node, from a staging copy whose code was production plus this release: 9 of 9 answer cases with Qwen3 30B | Installed on the compute node, 2026-11-14 |
+| Plan Review sheet reading, coverage, discarded candidates, export | Orchestrator suites on constructed drawing sets, and 389 timed hostile-input probes. On the compute node, from the same staging copy: 4 of 4 Plan Review cases with Qwen3-VL, and a fictional scanned sheet read by Nemotron-Parse into a Plan Review that raised its seeded stair finding | Installed on the compute node, 2026-11-14 |
+| Conversations keep their capability | BFF suites; browser suites against the real BFF, 68 conversation checks | Installed on both hosts, 2026-11-14 |
+| Members never reach administrator data | A route-by-route matrix over every route (658 checks); redaction suites | Installed, 2026-11-14. The owner's signed-in browser check as a member confirmed it |
+| Account-request archive and the database change | BFF suites; the migration proved against the store installed before it, including a rollback to that store | Installed on the front-end host, 2026-11-14: five columns added, every earlier column identical |
 
 ## Production installation
 
 These checks come from each installation's acceptance; this repository did not re-run them.
+
+**Both hosts, release of 2026-11-14.** Four packages, each checked against its SHA-256 on the host before it was
+unpacked, in the order: the bounded `/health` (after the first version was rolled back), the BFF and Admin Console,
+the orchestrator, then the UI. The orchestrator was restarted twice, once for each of its packages, and the BFF and the
+UI once each; every restart passed its health check, and neither host logged an error afterwards.
+- The BFF added five columns. The SQLite integrity check passed with no foreign-key violations before and after, and
+  every column that existed before was identical afterwards, row for row.
+- Redis held the same keys before and after apart from the orchestrator's own process marker; every job kept its
+  status and no job was started. The curated Qdrant collection kept its point count, and the session collections
+  were intact. The evidence flags were unchanged.
+- The UI served the release build's exact bytes, through the front-end host and through HTTPS checked from the host
+  itself.
+- Not part of the installation: a real-model answer through the live service, and signed-in member and administrator
+  checks. The real-model checks ran before installation from a staging copy whose code was production plus this
+  release ([evidence by feature](#evidence-by-feature)); the owner's browser testing followed the installation.
+
+**Both hosts, maintenance and reliability, 2026-11-12.** On the compute node, the orchestrator corrections and the
+off-by-default evidence changes, then bounded upload retries and the first `/health` change; on the front-end host,
+session digests (every existing session ended once), the connector host check and path-free refusals, and the UI
+fixes. Each was applied only after the files on the host matched the expected baseline, with a rollback copy, and
+each restart passed its health check. The curated collection, the Redis job records and the runner setting were
+unchanged. The UI was replaced several times that day: two builds made on the host from source that lacked earlier UI
+changes were replaced that evening by a build from the reconciled source. On the compute node, Qwen3 30B passed the agent
+suites and Nemotron-Parse read a synthetic image-only title block.
 
 **Compute node, 2026-11-12.** Four changes, each applied only after the files on the node matched the expected
 baseline, each with a rollback copy, and each followed by the orchestrator's authenticated health check:
@@ -182,25 +237,54 @@ isn't in the installed package.
 
 ## Source correspondence
 
-The compute node runs `156b30b`, a commit of the engineering repository, with the 2026-11-11 and 2026-11-12 changes
-applied in place. The front-end host runs that release's BFF package with back-end files from these sources, and a UI
-built from these sources with the deployment's own branding. This repository's history starts fresh, so no commit here
-is an installed commit, and a package built here isn't byte-identical to an installed one. On 2026-11-12 every
-installed source file on both hosts was hashed, read-only, and compared with this tree.
+On 2026-11-14, after the release was installed, every source and configuration file on both hosts was hashed and
+copied, read-only, and compared with this tree. The compute node runs `156b30b`, a commit of the engineering
+repository, with changes applied in place since; the front-end host runs a back end and a built UI. This repository's
+history starts fresh, so no commit here is an installed commit.
 
 | Area | Compared with what is installed |
 |---|---|
-| Orchestrator application code | Of the 25 files changed on the node since `156b30b`, 12 are byte-identical here. Ten differ only in comments and docstrings: their syntax trees match once docstrings are removed. The evaluation fixtures `app/evidence/eval/harness.py` and `synthetic.py` use a synthetic project and a neutral category name; the evaluation-harness suite covers them. `app/orchestrator/models.py` carries one correction made here: unload reports residency as unknown when it can't read the model runtime. Every other application file is byte-identical to the node's |
-| Compute configuration | `compute/containers/docker-compose.yml` is byte-identical, with the Qdrant open-file limit. The node's `config/config.*.yaml` are its own site files and stay private; the tracked ones are generic. The evidence flags are set in the service's environment, not in a file here |
-| BFF | Every installed module is byte-identical except `mcp_client.py`, which carries the bounded-read correction made here: an MCP server's output is read in bounded pieces even without line breaks. The deployment configures no MCP server, so the installed version never starts one. Four tests installed with the package differ by fixture names |
-| UI | The installed UI's sources, identical for the dialogs, checklist examples and collapsible setup panel apart from one comment heading and two test labels, plus three differences made here: the external-providers card shows a "turned off" state and hides the add form while providers are off, the API client reads that state, and one comment is reworded. The installed build also carries the deployment's name, logo and favicon, which aren't here |
-| Compute node redeploy script | Byte-identical to `156b30b` |
-| Gate runners (G1; G2–G5) and their tests | Byte-identical to the files installed with `3923f1e` and kept in `156b30b` |
-| Front-end deployment tooling | `apply-to-existing.sh` no longer names a file this tree doesn't ship. `pack.sh` records the frontend commit from `HEAD`, and its STARTUP and ROLLBACK text is corrected. `post_install_acceptance.py` waits for readiness |
-| Tests, CI, documentation | Fixtures use fictional names; the suites for the 2026-11-12 changes use synthetic projects, documents and figures in place of the real document they were first written against. Two tests no longer depend on the build host. In the job lifecycle test, two checks are timed from the job's submission rather than from process start, which made them fail on slower hosts, and one comment is reworded. One browser test writes screenshots only when asked. CI installs a browser. The documentation is corrected. Internal process documents, release-packaging tooling, and tests tied to the engineering history aren't published |
+| Orchestrator application code (`app/`, `training/`, `schemas/`: 118 files) | 108 are byte-identical. Seven differ only in comments and docstrings: their syntax trees match once docstrings are removed. The evaluation fixtures `app/evidence/eval/harness.py` and `synthetic.py` use a synthetic project and a neutral category name; the evaluation-harness suite covers them. `app/orchestrator/models.py` carries a correction that isn't installed: unload reports residency as unknown when it can't read the model runtime |
+| BFF (17 modules) | 16 are byte-identical. `mcp_client.py` carries the bounded-read correction, which isn't installed ([SECURITY.md](SECURITY.md#unresolved-risks)) |
+| UI | 59 of the 66 installed source files are byte-identical, and two differ only in a comment. The other five are the deployment's branding (its name default, logo and favicon), which aren't here. Built from this tree with that branding added, the UI is byte-identical to what the front-end host serves: the script, stylesheet, page, logo, favicon and Admin Console bundle |
+| Compute configuration | The node's `config/config.*.yaml` are its own site files and stay private; the tracked ones are generic. Keys the node's files don't set take the code's defaults. The evidence flags are set in the service's environment, not in a file here |
+| Tests | Not part of either runtime. The run trees hold older copies of some suites; the ones here are maintained, and they use synthetic projects, documents and figures |
 
-Beyond the rows above, everything changed here relative to the installed releases is in tooling, tests, CI and
-documentation.
+Not here: the hosts' own documentation, generated serving scripts, deployment markers and rollback copies, a check of
+private engineering branches, and suites that need the deployment's own checklist or check its branding.
+
+**Installed code and repository-only corrections.** Apart from comments, docstrings, the two evaluation fixtures and
+the deployment's branding, the runtime code here is the installed code, with exactly two intentional exceptions that
+exist only in this repository and are not installed:
+
+| File | Correction here | Installed behaviour |
+|---|---|---|
+| `frontend/app-ui/server/mcp_client.py` | An MCP server's output is read in bounded pieces, even without line breaks | Reads a whole line before checking its size. No MCP server is configured, so it never runs |
+| `orchestrator/app/orchestrator/models.py` | An unload whose result can't be read back reports residency as unknown | Reports the model as not resident |
+
+Tests, test data and documentation are not part of either runtime. Since the comparison, only tests and
+documentation have changed here.
+
+## Owner acceptance, 2026-11-14
+
+The owner tested the installed release in a browser after the installation, on real project documents.
+
+**Passed:**
+- Numerical ranking and quantities over a real project's budget.
+- Upload of a real 13-sheet drawing set: every sheet recognised, and Plan Review over it.
+- Capability switching and conversation isolation.
+- The multi-line composer in grounded questions.
+- Account-request controls in the Admin Console, and members' isolation from administrator data.
+
+**Failed or incomplete:**
+- Checklist drafting has no message composer.
+- The organization's checklist is fixed in place: it can't be selected, cleared or dismissed.
+- External AI provider administration is read-only and not operational.
+- Web search is not operational.
+- Plan Review's report when nothing was found is a valid PDF of limited use to an architect.
+- The operations view reports about 238 queued jobs, and what they are hasn't been established.
+- MCP connectors haven't been qualified end to end: no tool has been called through one.
+- Uploaded files can't be downloaded again (a known limitation).
 
 ## Restore drill
 
@@ -238,7 +322,7 @@ documentation.
   answers on loopback only and the UI only on the office subnet; the schema routes on `:8200` are off; the token files and
   the database are owner-only; the service token is compared in constant time and its rotation procedure is documented.
 - Open: TLS is not yet terminated at the front-end, so sign-in and session tokens cross the office network in clear text
-  ([SECURITY.md](SECURITY.md#known-gaps)); sessions don't expire; the compute node's service account still holds the broad
+  ([SECURITY.md](SECURITY.md#unresolved-risks)); sessions don't expire; the compute node's service account still holds the broad
   sudo grant that [INSTALLATION.md](INSTALLATION.md#8-rotate-the-token-and-reduce-privilege) says to replace, and its units
   run without systemd hardening; SSH still accepts passwords on both hosts; operating-system updates are pending on both
   hosts; the web search route fails with a server error on the front-end.

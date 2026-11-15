@@ -10,11 +10,12 @@ from schemas.common import ModelTier
 from schemas.jobs import Job
 
 from app.agents.core import solve as core_solve
+from app.query_scope import credential_request, document_coverage_intent, feedback_message
 
-from .base import (TaskAgent, TaskResult, answer_coverage, citations, examined_document_answer,
-                   not_found_message, unavailable_message)
+from .base import (TaskAgent, TaskResult, answer_coverage, citations, deliverable, examined_document_answer,
+                   not_found_message, unavailable_message, with_absence_coverage)
 from .declare import UIMode, capability
-from .knowledge_qa import KnowledgeQAAgent
+from .knowledge_qa import KnowledgeQAAgent, account_access_result, feedback_result
 from .researcher_agent import ResearcherAgent
 
 
@@ -37,6 +38,14 @@ class GeneralAssistAgent(TaskAgent):
 
     def handle(self, job: Job) -> TaskResult:
         mode = (job.input.parameters.get("mode") or "general").lower()
+        # A request for a password / sign-in credential is answered the same way in every mode, before any
+        # retrieval: a credential is not a document, and a search miss must not read as "it may still be there".
+        if credential_request(job.input.instruction or ""):
+            return account_access_result(job)
+        # Feedback on an earlier answer or the interface asks for nothing and cannot be acted on (no earlier turn
+        # reaches this job): it gets a truthful note rather than model commentary on the documents.
+        if feedback_message(job.input.instruction or ""):
+            return feedback_result(job)
         if mode == "knowledge_qa":
             return KnowledgeQAAgent(self.cfg, solve=self.solve, retriever=self.retriever).handle(job)
         if mode == "research":
@@ -74,7 +83,10 @@ class GeneralAssistAgent(TaskAgent):
             session_id = job.input.parameters.get("session_id")
             # Examined the uploaded document but the requested detail is absent -> say so precisely, citing only
             # the uploaded document, rather than the generic retrieval-failure message.
-            examined = examined_document_answer(self.cfg, session_id, res.passages, res.answer)
+            intent = document_coverage_intent(prompt)
+            examined = examined_document_answer(self.cfg, session_id, res.passages, res.answer,
+                                                whole_document=intent is not None,
+                                                asked_for_specifics=intent in ("specification", "enumeration"))
             if examined:
                 return TaskResult(
                     application=job.application, output=examined, requires_human_review=True,
@@ -91,10 +103,16 @@ class GeneralAssistAgent(TaskAgent):
                 provenance_summary=f"not found: {len(searched)} passage(s) searched, none answered this",
                 detail="not found - flagged for review",
             )
+        answer = res.answer
+        if coverage == "partial":
+            answer = with_absence_coverage(self.cfg, job.input.parameters.get("session_id"), res.passages, answer)
+        answer, withheld = deliverable(answer, prompt)
+        notes = [getattr(p, "note", None) for p in list(getattr(res, "provenance", None) or [])[1:]]
         return TaskResult(
             application=job.application,
-            output={"answer": res.answer, "sources": res.cited_sources(), "citations": citations(res.passages)},
-            requires_human_review=res.requires_human_review or coverage == "partial",
+            output={"answer": answer, "sources": res.cited_sources(), "citations": citations(res.passages)},
+            requires_human_review=res.requires_human_review or coverage == "partial" or withheld,
             provenance_summary=f"general assist; {len(res.passages)} grounding passage(s)",
             detail="general chat",
+            log=[f"evidence: {n}" for n in notes if n][-3:],
         )

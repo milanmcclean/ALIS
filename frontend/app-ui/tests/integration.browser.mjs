@@ -382,6 +382,8 @@ try {
   out.reviewQueueReopensConversation = /approved/i.test(await ann.getByTestId('review-flag').innerText())
 
   await sendText(ann, 'CITE_SOURCES please')
+  // provenance is a collapsed "Sources" disclosure on its answer; open it to read the labels
+  await ann.getByTestId('answer-sources-toggle').last().click({ timeout: 15000 })
   await ann.getByTestId('citations-session').waitFor({ timeout: 15000 })
   await ann.getByTestId('citations-curated').waitFor()
   out.sessionCitation = /set\.pdf.*sheet A1/.test(await ann.getByTestId('citations-session').innerText())

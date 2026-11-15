@@ -119,9 +119,15 @@ def _write_parts(cfg: dict, session_id: str, parts: dict) -> None:
 
 
 def save_document_set(cfg: dict, session_id: str, upload_id: str, document_set: DocumentSet, unread: list) -> bool:
-    """Save one upload's set, without raw text. False if the session or upload has since been discarded:
-    a late write can't bring it back. `unread` lists {sheet, note} for the sheets that weren't read."""
+    """Save one upload's set. The raw per-sheet text is kept OUT of the stored ``document_set`` (so the merged
+    set that ``documents()`` builds stays lean) but is preserved in a compact side-map ``sheet_texts`` keyed by
+    1-based sheet index. Plan review reads that map (via ``upload_texts``) to get the OCR'd text of image-only
+    sheets — without it, a scanned plan's rule checks run on an empty text layer and silently flag nothing.
+    False if the session or upload has since been discarded: a late write can't bring it back. ``unread`` lists
+    {sheet, note} for the sheets that weren't read."""
+    sheet_texts = {str(n): s.raw_text for n, s in enumerate(document_set.sheets, 1) if s.raw_text}
     part = {"document_set": document_set.model_dump(mode="json", exclude={"sheets": {"__all__": {"raw_text"}}}),
+            "sheet_texts": sheet_texts,
             "unread": unread}
     with _lock:
         rec = read(cfg, session_id)
@@ -141,7 +147,7 @@ def documents(cfg: dict, session_id: str) -> Optional[dict]:
         parts = _read_parts(cfg, session_id)
     if not rec:
         return None
-    pending, unavailable, unread, sets = [], [], [], []
+    pending, unavailable, unread, sets, flags = [], [], [], [], []
     for upload_id, upload in rec["uploads"].items():
         name = upload.get("filename") or upload_id
         if upload.get("state") in ("queued", "running"):
@@ -154,8 +160,37 @@ def documents(cfg: dict, session_id: str) -> Optional[dict]:
             unavailable.append(name)
             continue
         unread.extend({"filename": name, "sheet": u.get("sheet"), "note": u.get("note")} for u in part.get("unread") or [])
+        flags.extend(sheet_flags(name, sets[-1][1], part.get("unread") or []))
     return {"document_set": _merge(session_id, sets), "pending": pending, "unavailable": unavailable, "unread": unread,
-            "uploads": len(rec["uploads"])}
+            "flags": flags, "uploads": len(rec["uploads"])}
+
+
+def sheet_flags(filename: str, document_set: DocumentSet, unread: list) -> list:
+    """Why each flagged sheet of one upload is flagged: [{filename, page, sheet, code, message}].
+
+    A set saved since flags were recorded carries each sheet's own reasons. An older set carries only the count,
+    so its reasons are worked out from what was saved, by the rule the count was made with: a sheet that wasn't
+    read, or a sheet with no title-block field, no room area and no callout. That reproduces the saved count for
+    PDFs and images. It can't recover a DXF layout's geometry warnings, which older sets didn't keep."""
+    notes = {u.get("sheet"): u.get("note") for u in unread}
+    out = []
+    for n, sheet in enumerate(document_set.sheets, 1):
+        page = sheet.page or n
+        if sheet.flags:
+            out.extend({"filename": filename, "page": page, "sheet": sheet.sheet_number, "code": f.code,
+                        "message": f.message} for f in sheet.flags)
+        elif sheet.page is not None:
+            continue  # saved with flags recorded, and this sheet has none
+        elif sheet.sheet_number in notes:
+            note = (notes[sheet.sheet_number] or "it could not be read").rstrip(".")
+            out.append({"filename": filename, "page": page, "sheet": sheet.sheet_number, "code": "not_read",
+                        "message": f"This sheet was not read: {note}. Nothing on it was extracted."})
+        elif not sheet.spaces and not sheet.callouts and not any(sheet.title_block.model_dump().values()):
+            out.append({"filename": filename, "page": page, "sheet": sheet.sheet_number, "code": "no_structured_fields",
+                        "message": "The text on this page was read and can be searched, but no title-block field, room "
+                                   "area or labelled measure was found on it. This limits what could be listed from the "
+                                   "page; it is not a problem found in the document."})
+    return out
 
 
 def upload_texts(cfg: dict, session_id: str) -> dict:
@@ -164,6 +199,20 @@ def upload_texts(cfg: dict, session_id: str) -> dict:
         parts = _read_parts(cfg, session_id)
     out: dict = {}
     for upload_id, part in parts.items():
+        # Preferred: the compact side-map written by save_document_set (keys are JSON strings -> int).
+        sheet_texts = part.get("sheet_texts")
+        if sheet_texts:
+            page_map = {}
+            for k, v in sheet_texts.items():
+                try:
+                    if v:
+                        page_map[int(k)] = v
+                except (TypeError, ValueError):
+                    continue
+            if page_map:
+                out[upload_id] = page_map
+            continue
+        # Backward-compat: an older part may still carry raw_text inside the stored document_set.
         try:
             doc_set = DocumentSet.model_validate(part["document_set"])
         except (KeyError, TypeError, ValueError):
@@ -252,9 +301,16 @@ def sweep(cfg: dict, now: Optional[float] = None) -> list:
         except Exception:  # noqa: BLE001 — a stray directory name must not stop the sweep
             continue
         if rec is None:
-            # A spool with no manifest: a crash during a first upload. Age it out the same way.
+            # A spool with no READABLE manifest: a crash during a first upload, or a corrupt session.json. Age it
+            # out — but also drop any per-session Qdrant collection. Its name is derived deterministically from
+            # the session id (the manifest is not needed to name it), so without this the collection is orphaned
+            # in Qdrant forever while only the on-disk spool is removed.
             try:
                 if now - entry.stat().st_mtime >= ttl:
+                    try:
+                        _drop_collection(cfg, entry.name)
+                    except Exception:  # noqa: BLE001 — the collection may never have been created; don't block cleanup
+                        pass
                     shutil.rmtree(entry, ignore_errors=True)
             except OSError:
                 pass

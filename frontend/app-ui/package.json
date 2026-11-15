@@ -9,7 +9,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build && vite build -c vite.admin.config.ts",
     "preview": "vite preview",
-    "test": "node --test tests/uploads.test.ts tests/connectors.test.ts tests/auth.test.ts tests/plan-review.test.ts tests/request.test.ts tests/jobs.test.ts tests/models.test.ts tests/progress-contract.test.ts tests/status.test.ts",
+    "test": "node --test tests/uploads.test.ts tests/connectors.test.ts tests/auth.test.ts tests/plan-review.test.ts tests/request.test.ts tests/jobs.test.ts tests/models.test.ts tests/progress-contract.test.ts tests/status.test.ts tests/workspace.test.ts",
     "test:connectors-ui": "node tests/connectors.browser.mjs",
     "test:workflows-ui": "node tests/workflows.browser.mjs",
     "test:uploads-ui": "node tests/uploads.browser.mjs",
@@ -18,7 +18,6 @@
     "test:composer-ui": "node tests/composer.browser.mjs",
     "test:surfaces-ui": "node tests/surfaces.browser.mjs",
     "test:modal-ui": "node tests/modal-scroll.browser.mjs",
-    "test:setup-collapse": "node tests/setup-collapse.render.mjs",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build"

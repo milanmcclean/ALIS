@@ -92,6 +92,10 @@ Release qualification uses `./build.sh` (add `--qualify` when disposable Redis/Q
 | Front-end PC | The offline installer from a checkout of this repository, then restart its two units | One restart |
 | Client workstations | Nothing: the app loads the UI from the front-end PC | None |
 
+- **Sessions end once when the BFF first stores token digests** (2026-11-12 and later): users sign in again. Rolling back ends them a second time; no database change needs reversing.
+- **The BFF adds five columns on first start** from the 2026-11-14 release: `account_requests.archived_at`, `archived_by` and `previous`, `conversations.capability` and `resumable_uploads.capability`. The previous BFF still opens the migrated database.
+- **When the BFF and the orchestrator both change, install the BFF first and roll it back last.** The BFF removes discarded Plan Review candidates from members' responses, so it must be in place whenever an orchestrator that records them is running.
+
 ### Maintenance mode and startup readiness
 
 New work is admitted only when the compute node can take it. Work already accepted keeps running and stays readable.

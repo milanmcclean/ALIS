@@ -25,7 +25,10 @@ class DocumentProps:
     parsed_page_coverage: float      # fraction of pages whose text/structure was extracted (0..1)
     table_count: int = 0
     image_or_diagram_density: float = 0.0   # fraction of pages that are image/diagram-dominant (0..1)
-    authorized: bool = True
+    # Authorization is a security gate, so it defaults CLOSED: the caller must prove the source is authorized by
+    # setting this True. A fail-open default would let a caller that forgets to populate it slip an unauthorized
+    # source through evaluate_eligibility.
+    authorized: bool = False
 
 
 @dataclass
@@ -99,10 +102,20 @@ class DirectEvidence:
 
     def as_prompt_evidence(self) -> str:
         """The complete document as bounded evidence, page by page, for the reasoning model — original page
-        numbers preserved so the model's citations stay page-specific."""
-        parts = [f"[document {self.document_id} — complete, {len(self.page_texts)} page(s), method={self.provenance_method}]"]
+        numbers preserved so the model's citations stay page-specific, and the structured tables rendered
+        explicitly so a table question is answered from the verified cells rather than the flattened page text."""
+        parts = [f"[document {self.document_id} — {self.completeness}, {len(self.page_texts)} page(s), "
+                 f"{len(self.tables)} table(s), method={self.provenance_method}]"]
         for p in sorted(self.page_texts):
             parts.append(f"\n--- page {p} ---\n{self.page_texts[p]}")
+        for i, t in enumerate(self.tables, 1):
+            lines = [f"\n--- table {i} (structured — state these exact values) ---"]
+            for r in getattr(t, "rows", []):
+                cells = ", ".join(f"{c}={r.cells[c].raw}" for c in getattr(t, "columns", []) if c in r.cells)
+                lines.append(f"{r.label}: {cells}" if cells else str(r.label))
+            if getattr(t, "stated_total", None) is not None:
+                lines.append(f"stated total: {t.stated_total}")
+            parts.append("\n".join(lines))
         return "\n".join(parts)
 
 
@@ -114,7 +127,11 @@ def assemble_direct_evidence(document_id: str, content_hash: str, page_texts: di
     warnings = list(parser_warnings or [])
     empty_pages = [p for p, t in page_texts.items() if not (t or "").strip()]
     completeness = "complete"
-    if empty_pages:
+    if not page_texts:
+        # No pages were extracted at all — an empty evidence set is not a "complete" document.
+        completeness = "incomplete"
+        warnings.append("no pages were extracted")
+    elif empty_pages:
         completeness = "incomplete"
         warnings.append(f"pages with no extracted text: {sorted(empty_pages)}")
     return DirectEvidence(document_id=document_id, content_hash=content_hash, page_texts=dict(page_texts),
