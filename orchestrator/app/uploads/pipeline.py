@@ -24,11 +24,13 @@ from typing import Callable, Optional
 from app.agents.core.base import probe_vllm
 from app.orchestrator.admission import AdmissionTimeout, admission_for
 from app.obs import get_logger
+from app.parser import sheet_layout
 from app.parser.extract import (_VISION_MAX_ZOOM, _VISION_TARGET_LONG_EDGE_PX, _extract_callouts, _extract_spaces,
-                                _extract_title_block, _infer_type, _sheet_number_from_stem)
+                                _extract_title_block, _infer_type, _sheet_number_from_stem, apply_layout, cap_for_set,
+                                sheet_flag)
 from app.parser.vision import BlindPage, make_vision_fallback
 from schemas.common import ExtractionMethod
-from schemas.document import ExtractionSummary, DocumentSet, Sheet, SheetType
+from schemas.document import ExtractionSummary, DocumentSet, Sheet, SheetFlag, SheetType
 from training.rag.ingestion import chunk_document, embed_chunks
 
 from . import dxf, extract_worker, sessions
@@ -37,6 +39,11 @@ from .retrieval import session_embed_fn, session_store
 
 _log = get_logger(__name__)
 _EMBED_BATCH = 64  # one embedding request at a time; a large DXF layout runs to thousands of chunks
+
+# What "flagged" counts, said once, for the result and anything that shows it.
+FLAGGED_MEANING = ("\"Flagged\" counts sheets where the read was limited: a sheet that couldn't be read, or one whose text "
+                   "was read but gave no title block, room area or labelled measure to list. It is not a problem found in "
+                   "the document. Each flagged sheet carries its reason.")
 
 
 def heavy_model_resident(cfg: dict) -> bool:
@@ -73,6 +80,8 @@ class UploadPipeline:
         self.t0 = time.time()
         self.sheets: dict[int, dict] = {}
         self.models: dict[int, Sheet] = {}
+        self.layouts: dict[int, dict] = {}
+        self._kept: dict = {}  # labelled measures and room areas kept so far, against the bounds for one file
         self.summary = ExtractionSummary()
         self.dxf_review: list = []
         self._lock = threading.Lock()
@@ -102,38 +111,74 @@ class UploadPipeline:
 
     # ---- one sheet -----------------------------------------------------------------------------
     def _read_sheet(self, text: str, page_no: int, method: ExtractionMethod, conf_scale: float,
-                    more_spaces: Optional[list] = None, more_callouts: Optional[list] = None) -> Sheet:
+                    more_spaces: Optional[list] = None, more_callouts: Optional[list] = None,
+                    layout: Optional[dict] = None) -> Sheet:
         """The shared never-fabricate extractors, over a text layer or recovered OCR text. Values read
-        some other way, from DXF geometry, join theirs. They never pass through the text patterns."""
-        tb, found = _extract_title_block(text, page_no, method=method, conf_scale=conf_scale)
+        some other way, from DXF geometry, join theirs. They never pass through the text patterns.
+        `layout` is a text-layer page's reading by position: its title block and its labelled measures."""
+        self._label_limits: list = []
+        tb, found = _extract_title_block(text, page_no, method=method, conf_scale=conf_scale, limits=self._label_limits)
+        found = apply_layout(tb, layout, page_no) or found
         number = tb.sheet_number.value if tb.sheet_number else None
         if number is None and self.job.progress["sheets_total"] == 1:
             number = _sheet_number_from_stem(Path(self.filename).stem)
         label = number or f"p{page_no}"
-        spaces = _extract_spaces(text, label, page_no, method=method, conf_scale=conf_scale)
-        callouts = _extract_callouts(text, None, label, page_no, method=method, conf_scale=conf_scale)
+        spaces = _extract_spaces(text, label, page_no, method=method, conf_scale=conf_scale, limits=self._label_limits)
+        callouts = _extract_callouts(text, None, label, page_no, method=method, conf_scale=conf_scale,
+                                     measures=layout["measures"] if layout else None, limits=self._label_limits)
+        nothing_read = not found and not spaces and not callouts and not more_spaces and not more_callouts
+        # What the text patterns read is held to the bounds for one file; a bound that is reached goes into the
+        # sheet's `limitations`. Values from DXF geometry are bounded where they are read (dxf_max_items).
+        cap_for_set(spaces, callouts, self._kept, self._label_limits)
         spaces += more_spaces or []
         callouts += more_callouts or []
-        if not found and not spaces and not callouts:
+        flags = []
+        if nothing_read:
             self.summary.values_flagged_unverified += 1
+            flags.append(sheet_flag(layout["paths"] >= sheet_layout.MIN_DRAWING_PATHS if layout else None))
         return Sheet(sheet_number=label, sheet_type=_infer_type(number), title_block=tb, spaces=spaces,
-                     callouts=callouts, raw_text=None)
+                     callouts=callouts, raw_text=None, page=page_no, flags=flags)
+
+    def _flag(self, page_no: int, code: str, message: str) -> None:
+        """Record why a sheet is flagged, on its row and on its saved sheet. The count is kept by the caller."""
+        flag = SheetFlag(code=code, message=message)
+        if page_no in self.models:
+            self.models[page_no].flags.append(flag)
+        if page_no in self.sheets:
+            self.sheets[page_no].setdefault("flags", []).append(flag.model_dump())
 
     def _index(self, page_no: int, text: str, *, method: ExtractionMethod, conf_scale: float, content: str,
-               sheet_label: Optional[str] = None, dxf_layout: Optional[dict] = None) -> None:
+               sheet_label: Optional[str] = None, dxf_layout: Optional[dict] = None,
+               layout: Optional[dict] = None) -> None:
         """Read, chunk, embed, and write one sheet to the session collection."""
         self._check_cancelled()
         more_spaces, more_callouts = (dxf.structured_values(dxf_layout, sheet_label, page_no, self.filename)
                                       if dxf_layout else ([], []))
-        sheet = self._read_sheet(text, page_no, method, conf_scale, more_spaces, more_callouts)
+        sheet = self._read_sheet(text, page_no, method, conf_scale, more_spaces, more_callouts, layout)
+        if layout:
+            self.layouts[page_no] = layout
+        if content == "ocr":
+            # A sheet with no text layer has its text nowhere but here. Kept on the sheet so save_document_set can
+            # put it in the side map Plan Review reads; without it a scanned plan is reviewed against no text at
+            # all. Text-layer sheets are re-read from the file, so theirs is not duplicated.
+            sheet.raw_text = text
         if sheet_label:
             sheet.sheet_number = sheet_label
         self.models[page_no] = sheet
         title = sheet.title_block.sheet_title.value if sheet.title_block.sheet_title else None
+        # `identified` is False when sheet_number is only the page placeholder ("p4"): the page reference is kept,
+        # and nothing is claimed about the sheet's own number.
         row = {"page": page_no, "sheet_number": sheet.sheet_number, "sheet_title": title,
                "sheet_type": sheet.sheet_type.value, "method": content, "chars": len(text.strip()),
                "chunks": 0, "spaces": len(sheet.spaces), "callouts": len(sheet.callouts),
-               "state": "indexed", "note": None}
+               "state": "indexed", "note": None,
+               # "drawing" or "text" from how much linework the page carries; "unknown" where that wasn't measured.
+               "page_kind": ("unknown" if not layout else "drawing" if layout["paths"] >= sheet_layout.MIN_DRAWING_PATHS else "text"),
+               "identified": bool(sheet_label or sheet.title_block.sheet_number is not None
+                                  or sheet.sheet_number != f"p{page_no}"),
+               "flags": [f.model_dump() for f in sheet.flags],
+               # What the layout reading left unread on this sheet, and why (see sheet_layout's bounds). Usually empty.
+               "limitations": list((layout or {}).get("limits") or []) + list(getattr(self, "_label_limits", []))}
         where = {"source": f"{self.upload_id}/{self.filename}#p{page_no}", "doc_type": f"upload_{self.kind}",
                  "ingest_run": f"upload-{self.upload_id}"}
         provenance = {"source_scope": "session", "session_id": self.session_id, "upload_id": self.upload_id,
@@ -152,23 +197,32 @@ class UploadPipeline:
             if not chunks:
                 row.update(state="unread", note="no text on this sheet")
                 self.summary.values_flagged_unverified += 1
+                flagged = ("no_text", "No text could be taken from this sheet, so it isn't searchable and nothing on it was listed.")
+            else:
+                flagged = None
         except Exception as e:  # noqa: BLE001 — one sheet can't sink the set; it is reported, not hidden
             _log.error("upload %s page %d not indexed: %r", self.upload_id, page_no, e)
             row.update(state="failed", note="could not be indexed")
             self.summary.values_flagged_unverified += 1
+            flagged = ("not_read", "This sheet was read but could not be indexed, so it isn't searchable.")
         self.summary.sheets_parsed += 1
         self.sheets[page_no] = row
+        if flagged:
+            self._flag(page_no, *flagged)
         if self.job.progress["first_sheet_seconds"] is None and row["state"] == "indexed":
             self.job.progress["first_sheet_seconds"] = round(time.time() - self.t0, 2)
         self._publish()
 
     def _mark_unread(self, page_no: int, state: str, note: str) -> None:
-        self.models[page_no] = Sheet(sheet_number=f"p{page_no}", sheet_type=SheetType.other)
+        flag = SheetFlag(code="not_read", message=f"This sheet was not read: {note.rstrip('.')}. Nothing on it was "
+                                                  "extracted, and it isn't searchable.")
+        self.models[page_no] = Sheet(sheet_number=f"p{page_no}", sheet_type=SheetType.other, page=page_no, flags=[flag])
         self.summary.sheets_parsed += 1
         self.summary.values_flagged_unverified += 1
         self.sheets[page_no] = {"page": page_no, "sheet_number": f"p{page_no}", "sheet_title": None,
                                 "sheet_type": "other", "method": "none", "chars": 0, "chunks": 0, "spaces": 0,
-                                "callouts": 0, "state": state, "note": note}
+                                "callouts": 0, "state": state, "note": note, "identified": False,
+                                "flags": [flag.model_dump()]}
         self._publish()
 
     # ---- the guard -----------------------------------------------------------------------------
@@ -257,7 +311,7 @@ class UploadPipeline:
                         blind.append(page)
                     elif page["text"].strip():
                         self._index(page["page"], page["text"], method=ExtractionMethod.vector, conf_scale=1.0,
-                                    content="vector")
+                                    content="vector", layout=page.get("layout"))
                     else:
                         self._mark_unread(page["page"], "unread", "blank sheet: no text and no visual content")
 
@@ -348,6 +402,7 @@ class UploadPipeline:
             if reasons:
                 self.summary.values_flagged_unverified += 1
                 self.dxf_review.extend(f"{layout['layout']}: {r}" for r in reasons)
+                self._flag(n, "dxf_review", "To check on this layout: " + "; ".join(reasons) + ".")
 
     def run(self) -> dict:
         self.store_ready()
@@ -366,7 +421,31 @@ class UploadPipeline:
             ensure()
 
     # ---- wrap-up -------------------------------------------------------------------------------
+    def _settle_titles(self) -> None:
+        """With every sheet read, settle sheet titles across the set: title-block lettering that most sheets repeat
+        (the project's name, its address) is nobody's sheet title, and what differs beside the number is."""
+        constants = sheet_layout.set_constants([l.get("title_candidates") or [] for l in self.layouts.values()])
+        if not constants:
+            return
+        for page_no, layout in self.layouts.items():
+            sheet, row = self.models.get(page_no), self.sheets.get(page_no)
+            if sheet is None or row is None:
+                continue
+            if apply_layout(sheet.title_block, layout, page_no, constants):
+                row["sheet_title"] = sheet.title_block.sheet_title.value if sheet.title_block.sheet_title else None
+
+    def _flagged(self, rows: list) -> dict:
+        """The flagged count, explained: what it means, how many sheets for each reason, and each sheet's reason."""
+        sheets = [{"page": r["page"], "sheet_number": r["sheet_number"], "code": f["code"], "message": f["message"]}
+                  for r in rows for f in r.get("flags") or []]
+        by_reason: dict = {}
+        for s in sheets:
+            by_reason[s["code"]] = by_reason.get(s["code"], 0) + 1
+        return {"count": self.summary.values_flagged_unverified, "meaning": FLAGGED_MEANING, "by_reason": by_reason,
+                "sheets": sheets}
+
     def _finish(self) -> dict:
+        self._settle_titles()
         rows = [self.sheets[k] for k in sorted(self.sheets)]
         total, indexed = len(rows), sum(1 for r in rows if r["state"] == "indexed")
         unread = [r for r in rows if r["state"] != "indexed"]
@@ -401,7 +480,8 @@ class UploadPipeline:
                                sheets_indexed=indexed)
         out = {"summary": text, "session_id": self.session_id, "upload_id": self.upload_id,
                "filename": self.filename, "sha256": self.sha256, "collection": self.job.progress["collection"],
-               "sheets": rows, "document_set": document_set.model_dump(mode="json")}
+               "sheets": rows, "document_set": document_set.model_dump(mode="json"),
+               "flagged": self._flagged(rows)}
         if geometry:
             out["geometry"] = geometry
         return out

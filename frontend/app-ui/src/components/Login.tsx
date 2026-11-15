@@ -62,7 +62,7 @@ export function Login() {
 
       <div className="relative w-full max-w-[360px] animate-settle">
         <div className="mb-14 flex flex-col items-center gap-6">
-          <Logo width={210} />
+          <Logo width={284} />
           <div className="label-caps">Grounded document intelligence</div>
         </div>
 

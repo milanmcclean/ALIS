@@ -42,7 +42,7 @@
       "type": "object"
     },
     "Callout": {
-      "description": "Any notable document element worth capturing.",
+      "description": "Any notable document element worth capturing.\n\nOne callout is one kind, label and value on one sheet. Written at several places on that sheet, it is still\none callout: `occurrences` counts the places and `locations` keeps each. Records saved before these fields\nexisted load with their defaults.",
       "properties": {
         "kind": {
           "$ref": "#/$defs/CalloutKind"
@@ -60,6 +60,30 @@
             }
           ],
           "default": null
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "occurrences": {
+          "default": 1,
+          "title": "Occurrences",
+          "type": "integer"
+        },
+        "locations": {
+          "items": {
+            "$ref": "#/$defs/BoundingBox"
+          },
+          "title": "Locations",
+          "type": "array"
         }
       },
       "required": [
@@ -100,7 +124,7 @@
       "type": "string"
     },
     "ExtractionSummary": {
-      "description": "Roll-up of how the set was read \u2014 feeds never-fabricate review triage.",
+      "description": "Roll-up of how the set was read \u2014 feeds never-fabricate review triage.\n\n`values_flagged_unverified` counts SHEETS, not values: a sheet that could not be read at all, or whose text\nwas read but yielded no title-block field, room area or labelled measure. It says the read was limited\nthere. It is not a finding about the document. Each such sheet carries its reason in `Sheet.flags`.",
       "properties": {
         "sheets_parsed": {
           "default": 0,
@@ -329,6 +353,25 @@
           ],
           "default": null,
           "title": "Raw Text"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "flags": {
+          "items": {
+            "$ref": "#/$defs/SheetFlag"
+          },
+          "title": "Flags",
+          "type": "array"
         }
       },
       "required": [
@@ -336,6 +379,25 @@
         "sheet_type"
       ],
       "title": "Sheet",
+      "type": "object"
+    },
+    "SheetFlag": {
+      "description": "Why a sheet is counted as flagged, in words a person can act on. A limitation of the read, never a verdict.",
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "SheetFlag",
       "type": "object"
     },
     "SheetType": {

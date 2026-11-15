@@ -22,11 +22,6 @@ export function restoredModeId(conversationMode: string, messages: Pick<Message,
   return ran ?? conversationMode
 }
 
-// Choosing Checklist Drafting or Plan Review from a conversation with documents uses those, instead of starting over.
-export function keepsConversation(modeId: string, messages: Pick<Message, 'role' | 'meta'>[]): boolean {
-  return DOCUMENT_RUNS.includes(modeId) && conversationHasDocuments(messages)
-}
-
 // A remembered choice stands only while it's still on the list. With one REAL org checklist it's already
 // chosen; a lone EXAMPLE is never force-selected — it must be chosen explicitly (or dismissed), so a user can
 // start without one. Selecting an example by id still works (it's an explicit choice, not a default).

@@ -42,6 +42,8 @@ export interface Conversation {
   user_id: string
   title: string
   mode: string
+  // the capability recorded when the conversation was created; null/absent on older conversations and servers
+  capability?: string | null
   starred?: number
   created_at: number
   updated_at: number
@@ -74,6 +76,11 @@ export interface UploadSheet {
   chunks?: number
   state: 'indexed' | 'unread' | 'deferred' | 'failed'
   note?: string | null
+  // newer compute nodes only; absent on older results, which render as before
+  identified?: boolean
+  page_kind?: string                              // "drawing" | "text" | "unknown"
+  flags?: { code?: string; message?: string }[]   // why the sheet counts as flagged
+  limitations?: string[]
 }
 
 export interface UploadProgress {
@@ -107,6 +114,8 @@ export interface ActiveUpload {
   jobId?: string
   conversationId?: string
   startedIn?: string | null
+  workspace?: number   // client-only: the workspace it was started in, until it has a conversation
+  uploadId?: string
   progress?: UploadProgress
   error?: string
 }
@@ -158,6 +167,8 @@ export interface MessageMeta {
   citations?: Citation[] | null
   mode?: string
   upload_id?: string
+  checklist_id?: string
+  files?: string[]
   job_id?: string
   status?: string
   requires_human_review?: boolean

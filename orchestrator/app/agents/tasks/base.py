@@ -77,7 +77,8 @@ def _session_passages(passages: list) -> list:
 def strip_marker(text) -> str:
     """The model's text with the not-found marker removed and whitespace tidied."""
     t = (text or "").replace(NOT_FOUND_MARKER, " ") if isinstance(text, str) else ""
-    return re.sub(r"[ \t]{2,}", " ", re.sub(r"[ \t]*\n[ \t]*", "\n", t)).strip()
+    # Blanks before a line break are taken from the start of their run only, so a long run with no break is crossed once.
+    return re.sub(r"[ \t]{2,}", " ", re.sub(r"(?:(?<![ \t])[ \t]+)?\n[ \t]*", "\n", t)).strip()
 
 
 def _describe_pages(pages: list) -> str:
@@ -88,7 +89,7 @@ def _describe_pages(pages: list) -> str:
 
 
 def examined_document_answer(cfg: dict, session_id, passages: list, model_text, *,
-                             whole_document: bool = False) -> Optional[dict]:
+                             whole_document: bool = False, asked_for_specifics: bool = True) -> Optional[dict]:
     """When an uploaded document WAS examined but the requested detail is absent, build a precise
     negative-answer payload instead of the generic retrieval-failure message. It (a) names the examined
     document, (b) states the detail is not specified in it, (c) is calibrated by how much of the document
@@ -117,20 +118,120 @@ def examined_document_answer(cfg: dict, session_id, passages: list, model_text, 
     # coverage-intent question routed to document_passages). Top-k retrieval can touch >= sheets_total distinct
     # pages via one chunk each while leaving most chunks unread, so "in full" off a top-k miss would turn a
     # retrieval gap into a confident false "not specified" — the exact fail-closed error to avoid.
-    if whole_document and total and len(distinct_pages) >= int(total):
+    if whole_document and total and len(distinct_pages) >= int(total) and _examined_in_full(cfg, session_id, sp):
         scope = f"The uploaded document ({doc}) was examined in full"
     elif where:
         scope = f"The uploaded document ({doc}) was examined ({where}" + (f" of {total}" if total else "") + ")"
     else:
         scope = f"The uploaded document ({doc}) was examined"
-    header = (f"{scope}. The specific item(s) requested are not specified in it — it documents the project's "
-              "systems and scope rather than selecting exact product models. No unrelated records were used; "
-              "flagged for review.")
+    if asked_for_specifics:
+        header = (f"{scope}. The specific item(s) requested are not specified in it — it documents the project's "
+                  "systems and scope rather than selecting exact product models. No unrelated records were used; "
+                  "flagged for review.")
+    else:
+        # The request was not a lookup of specific items (models, part numbers), so nothing is said about product
+        # models: only what is true of any such miss. The model's own text is not appended here - for a message
+        # that asked for nothing specific it is commentary, not a finding.
+        header = (f"{scope}. Nothing in it answers this request as it was worded. No unrelated records were used; "
+                  "flagged for review.")
     body = strip_marker(model_text)
     negative = re.search(r"\bnot\b|\bno\b|unspecified|not stated|not specified|does not|doesn't|n't", body, re.I)
-    answer = f"{header}\n\n{body}" if (len(body) > 40 and negative) else header
+    answer = f"{header}\n\n{body}" if (asked_for_specifics and len(body) > 40 and negative) else header
     notes = [p.value.provenance.note for p in sp]
     return {"answer": answer, "sources": notes, "citations": citations(sp), "searched": notes}
+
+
+# Executor results whose text the program rendered itself (see app/agents/core/executor.py).
+PROGRAM_RENDERED = ("deterministic", "deterministic-refused", "withheld")
+
+
+def _examined_in_full(cfg: dict, session_id, session_passages: list) -> bool:
+    """Whether these passages are every chunk of every page of the session's uploads. Passages that carry no
+    chunk position (older rows) cannot show a gap, so they do not block the claim the page count supports."""
+    if any(not isinstance(getattr(p.value.provenance, "source_chunk", None), int) for p in session_passages):
+        return True
+    try:
+        from app.evidence.coverage import document_coverage
+        cov = document_coverage(cfg, session_id, session_passages)
+        return bool(cov and cov.full)
+    except Exception:  # noqa: BLE001 — when coverage cannot be established, "in full" is not claimed
+        return False
+
+
+def absence_coverage_note(cfg: dict, session_id, passages: list) -> Optional[str]:
+    """One sentence, written by the program, saying what a "not specified in the document" conclusion rests on.
+
+    A model that reports an item as absent usually cites the one page that prompted the conclusion, which reads as
+    if only that page was looked at. This states the actual coverage: the whole document when every page was
+    examined in full, otherwise exactly which pages were - in which case absence from the rest of the document is
+    NOT established and the sentence says so. It never softens the conclusion itself. None when no uploaded
+    passage was examined."""
+    if not session_id:
+        return None
+    try:
+        from app.evidence.coverage import document_coverage
+        cov = document_coverage(cfg, session_id, passages)
+    except Exception:  # noqa: BLE001
+        cov = None
+    if cov is None:
+        return None
+    doc = cov.documents[0] if len(cov.documents) == 1 else "the uploaded documents"
+    seen = sorted({pg for _d, pg in cov.pages_complete + cov.pages_partial if isinstance(pg, int)})
+    where = _describe_pages(seen)
+    if cov.full:
+        n = int(cov.sheets_total)
+        return (f"Coverage: this conclusion rests on all {n} page{'s' if n != 1 else ''} of {doc}, each examined in "
+                "full - not only on the page(s) cited above.")
+    limits = []
+    if cov.sheets_total and cov.sheets_indexed is not None and cov.sheets_indexed < cov.sheets_total:
+        limits.append(f"{cov.sheets_indexed} of its {cov.sheets_total} pages could be read")
+    if cov.pending:
+        limits.append("part of it is still being processed")
+    if cov.pages_partial:
+        limits.append("some pages were only partly examined")
+    examined = f"{where} of {doc}" if where else doc
+    if cov.sheets_total and where:
+        examined = f"{where} of {cov.sheets_total} in {doc}"
+    detail = f" ({'; '.join(limits)})" if limits else ""
+    return (f"Coverage: only {examined} {'was' if len(seen) == 1 else 'were'} examined{detail}, so this shows the item "
+            "is absent from the text examined - it is not established for the rest of the document.")
+
+
+def with_absence_coverage(cfg: dict, session_id, passages: list, answer: str) -> str:
+    """The answer with the coverage sentence appended, when it reports something as absent from an upload."""
+    if not isinstance(answer, str) or not _DECLINE.search(answer):
+        return answer
+    note = absence_coverage_note(cfg, session_id, passages)
+    return f"{answer.rstrip()}\n\n{note}" if note else answer
+
+
+def account_access_message() -> str:
+    """What the user reads when they ask the assistant for a password or other sign-in credential. Nothing is
+    searched, disclosed, reset or changed; the message points at the real recovery route."""
+    return ("ALIS can't look up, show, or reset passwords or other sign-in details. They are not kept in the "
+            "documents ALIS searches, so nothing was searched for this and no account information was disclosed or "
+            "changed. If you are locked out or have forgotten your password, use \"Need help signing in?\" on the "
+            "sign-in page to send a recovery request; an administrator reviews it and resets access after "
+            "confirming who you are. You can also contact your ALIS administrator directly.")
+
+
+def feedback_message_reply() -> str:
+    """What the user reads when a message is feedback on an earlier answer or the interface and asks for nothing.
+    Every statement in it is about how the system works; none is about the documents."""
+    return ("This reads as feedback on an earlier answer or on the interface, not as a question about the documents, "
+            "so ALIS has not searched anything or produced a new answer. Each message is handled on its own: ALIS "
+            "does not see the earlier answers in this conversation, so it cannot revise one from a comment. To get a "
+            "corrected answer, ask the question again. To record a decision on a specific answer, use the review "
+            "controls on that answer; this message has not been recorded as a review decision.")
+
+
+def deliverable(answer, question: str = "") -> tuple:
+    """Last check before an answer leaves a task: (text, withheld). Text that repeats the program's internal
+    instructions is replaced whole by the withheld notice - it is never trimmed and passed along."""
+    from app.evidence.boundary import WITHHELD, leaked_internal
+    if isinstance(answer, str) and leaked_internal(answer, quoted_by_user=(question,)):
+        return WITHHELD, True
+    return answer, False
 
 
 def grounded_answer(cfg: dict, retriever, question: str, *, tier=ModelTier.everyday, llm=None) -> dict:
@@ -147,13 +248,23 @@ def grounded_answer(cfg: dict, retriever, question: str, *, tier=ModelTier.every
         return {"found": False, "answer": None, "sources": [], "citations": [], "searched": [], "passages": [],
                 "requires_review": True, "examined_session": False, "model_text": None}
     ex = Executor(cfg, llm=llm).run(question, {"passages": passages, "tier": tier, "not_found_marker": NOT_FOUND_MARKER})
+    evidence_note = getattr(ex.provenance, "note", None)
+    if ex.detail in PROGRAM_RENDERED:
+        # The program wrote this text itself (a computed table result, a refusal to compute one, or a withheld
+        # answer). It is not model prose, so it is not read for decline wording: it is delivered as it stands,
+        # with exactly the review posture the Executor gave it.
+        return {"found": True, "answer": ex.output, "sources": sources, "citations": citations(passages),
+                "searched": sources, "passages": passages, "requires_review": ex.requires_human_review,
+                "evidence_note": evidence_note, "program_rendered": True}
     coverage = answer_coverage(ex.output)
     if coverage == "not_found" and ex.detail != "truncated":
         return {"found": False, "answer": None, "sources": [], "citations": [], "searched": sources, "passages": passages,
                 "requires_review": True,
-                "examined_session": bool(_session_passages(passages)), "model_text": ex.output}
+                "examined_session": bool(_session_passages(passages)), "model_text": ex.output,
+                "evidence_note": evidence_note}
     return {"found": True, "answer": ex.output, "sources": sources, "citations": citations(passages), "searched": sources,
-            "passages": passages, "requires_review": ex.requires_human_review or coverage == "partial"}
+            "passages": passages, "requires_review": ex.requires_human_review or coverage == "partial",
+            "evidence_note": evidence_note, "declines_part": coverage == "partial"}
 
 
 @dataclass

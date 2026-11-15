@@ -1,164 +1,138 @@
-"""Integration glue: make the deterministic table engine + evidence contract fire on the REAL answer path.
+"""Integration glue: the deterministic table engine and the final-answer checks on the REAL answer path.
 
-This is the wiring that turns the standalone engine into an actual ALIS behaviour. It is called from the
-Executor (the step that reasons over retrieved passages) behind the default-off ``deterministic_tables`` and
-``evidence_contract`` flags. When the flags are off, these functions are never called and nothing changes.
+Called from the Executor (the step that produces an answer over retrieved passages), behind the
+``deterministic_tables`` and ``evidence_contract`` flags. With both flags off nothing here runs.
 
-Flow when ``deterministic_tables`` is on and the step is a ranking/aggregation question over a parseable
-uploaded budget table:
-  1. parse the UPLOADED (session) passages into a canonical table (never curated — no cross-project mixing);
-  2. compute the answer deterministically (the PROGRAM does the arithmetic);
-  3. hand the model an authoritative COMPUTED block to state verbatim (the model interprets/explains, it does
-     not invent the numbers);
-  4. after the model answers, if ``evidence_contract`` is on, MECHANICALLY verify the model's text reflects the
-     computed ranking; a deviation flags the result for human review instead of shipping a wrong number.
-If the table does not parse or the intent is not a ranking/aggregation, this returns None and the normal
-model-only path runs unchanged.
+What happens for one answer step, when ``deterministic_tables`` is on:
+
+  1. The USER'S request is read for a calculation the engine answers (``app.query_scope.calculation_request``:
+     a ranking / top-N / percentage-of-total, or the table's total, over money figures). No such request -> the
+     engine does not engage, and no computed figure is offered to anyone. Which passages were retrieved never
+     triggers a calculation.
+  2. The calculation is carried out over the UPLOADED passages only (never curated records), one page at a time,
+     and only over a table established to be complete (``app.evidence.calc``).
+       - computed: the result is typed evidence plus a program-rendered answer;
+       - a ranking that cannot be computed reliably: REFUSED - the model is not asked, the user is told a person
+         needs to check the table;
+       - a total that cannot be computed: the engine steps aside (a stated total can still be read off the page)
+         and the figure check in step 4 applies.
+  3. With computed evidence, the model still writes the reply (so a question that asks for more than the numbers
+     is answered in full), and is given the evidence as one more statement of fact - not as an instruction.
+  4. The text about to be shown is CHECKED (``evidence_contract`` on). It is delivered only if it states the
+     computed items in the computed order, each with its own amount and percentage, and contains no money figure
+     or percentage that is not in the evidence. Otherwise the program-rendered answer is delivered instead. With
+     ``evidence_contract`` off the model's wording cannot be checked, so the program-rendered answer is always
+     the one delivered.
+     For an answer with no computed evidence, a money figure or percentage that appears nowhere in the uploaded
+     passages or the question is called out in the answer and the result goes to review - the model's own
+     arithmetic is never passed along silently.
 """
 from __future__ import annotations
 
 import re
-from decimal import Decimal
 from typing import Optional
 
+from app.evidence.calc import (ComputedEvidence, Outcome, compute, fact_line, failure, numbers_in, unsupported_figures,
+                               verify_final)
 from app.evidence.config import flag
-from app.evidence.tables import parse_columnar_budget, extract_currency_rows, rounded, CanonicalTable, TableError
+from app.obs import get_logger
+from app.evidence.coverage import session_passages
+from app.query_scope import CalcRequest, calculation_request
 
-_RANK = re.compile(r"\b(top|rank|largest|highest|biggest|greatest|most expensive|costliest|lowest|smallest|cheapest)\b", re.I)
-_BOTTOM = re.compile(r"\b(lowest|smallest|cheapest|bottom)\b", re.I)
-_N = re.compile(r"\b(?:top|bottom)\s+(\d+)\b|\b(\d+)\s+(?:largest|highest|biggest|most expensive|costliest|lowest|smallest|cheapest)\b", re.I)
-_TOTAL_Q = re.compile(r"\b(total|sum|subtotal|altogether|combined)\b", re.I)
+_log = get_logger(__name__)
+
+REPLACED_NOTE = ("\n\n(The language model's own draft for this request did not match the table computation and was "
+                 "not used.)")
 
 
 def ranking_intent(task: str) -> Optional[dict]:
-    """Detect a ranking/aggregation intent and N. None => not a question this engine should answer."""
-    t = task or ""
-    if _TOTAL_Q.search(t) and not _RANK.search(t):
-        return {"op": "total"}
-    if _RANK.search(t):
-        m = _N.search(t)
-        n = int(next((g for g in (m.groups() if m else ()) if g), 3)) if m else 3
-        return {"op": "bottom_n" if _BOTTOM.search(t) else "top_n", "n": n}
-    return None
-
-
-def _value_column(table: CanonicalTable) -> str:
-    return "high" if "high" in table.columns else ("amount" if "amount" in table.columns else table.columns[-1])
-
-
-def _parse_candidates(text: str, page, source_doc: str) -> list:
-    """Every parseable (>=2 row) table from one text, columnar Low/High first then currency-labeled list."""
-    out = []
-    for parser in (parse_columnar_budget, extract_currency_rows):
-        try:
-            t = parser(text, source_doc=source_doc, page=page)
-        except Exception:
-            continue
-        if len(t.rows) >= 2:
-            out.append(t)
-    return out
-
-
-def table_from_passages(passages: list, *, source_doc: str = "uploaded document") -> Optional[CanonicalTable]:
-    """Parse the budget/cost table from the UPLOADED (session-scoped) passages.
-
-    A ranking/total must come from THE budget table, not a join of every retrieved page: when top-k retrieval
-    returns a questionnaire/narrative page ALONGSIDE the budget page, joining them makes the single-value
-    questionnaire rows outnumber the budget's Low/High rows and the parser (correctly) marks the combined table
-    incomplete — so the engine would refuse a ranking it could compute from the budget page alone. So parse EACH
-    session passage on its own (plus the joined text as a fallback) and pick the best candidate: a COMPLETE table
-    is preferred, then one that carries a source-stated total, then more rows. This never loosens the
-    completeness guard — if no passage yields a complete budget table, the best-effort candidate is still marked
-    incomplete and the engine stays fail-closed (refuses rather than guessing)."""
-    session = [(getattr(p.value.provenance, "source_page", None), p.value.value or "") for p in passages
-               if getattr(p.value.provenance, "source_scope", None) == "session"]
-    if not session:
-        session = [(getattr(p.value.provenance, "source_page", None), p.value.value or "") for p in passages]
-    candidates: list = []
-    for page, text in session:
-        candidates += _parse_candidates(text, page, source_doc)
-    # joined-text fallback (for a budget table that genuinely spans more than one chunk)
-    joined = "\n".join(t for _, t in session)
-    joined_page = next((pg for pg, _ in session if pg is not None), None)
-    candidates += _parse_candidates(joined, joined_page, source_doc)
-    if not candidates:
+    """The calculation the user's request asks for, as a small dict; None when it asks for none."""
+    r = calculation_request(task)
+    if r is None:
         return None
-    # best = complete first, then source-stated total, then most rows (stable: first-seen wins ties -> per-passage
-    # before the joined fallback). The engine's own completeness guard still refuses an incomplete winner.
-    return max(candidates, key=lambda t: (1 if t.complete else 0,
-                                          1 if t.stated_total is not None else 0, len(t.rows)))
+    if r.op == "total":
+        return {"op": "total"}
+    return {"op": "top_n" if r.largest else "bottom_n", "n": r.n}
 
 
 class Augment:
-    def __init__(self, block: str, calc, table, refused: bool = False, reason: str = ""):
-        self.block = block; self.calc = calc; self.table = table; self.refused = refused; self.reason = reason
+    """What the engine established for one answer step.
 
+    ``answer``   user-visible text rendered by the program (the computed result, or the refusal).
+    ``fact``     the computed evidence as one statement of fact for the model's evidence list (None if refused).
+    ``evidence`` the typed computed values; ``calc`` / ``table`` are kept for the evidence contract.
+    There is no instruction text on this object: nothing here tells the model what to do."""
 
-def _refusal(table, reason: str) -> Augment:
-    """A refusal: the model is told NOT to assert a deterministic ranking/total, and the Executor flags the
-    result unsupported. Used when the source table's structure is not reliable enough to compute over."""
-    block = ("\n\nNOTE — the uploaded source table could not be read reliably enough to rank or total it "
-             f"deterministically ({reason}). Do NOT state a ranking or a total as authoritative; report that the "
-             "table's structure is unclear here and that a person needs to check it.")
-    return Augment(block, None, table, refused=True, reason=reason)
+    def __init__(self, request: Optional[CalcRequest], outcome: Outcome):
+        self.request = request
+        self.outcome = outcome
+        self.refused: bool = outcome.refused
+        self.reason: str = outcome.reason
+        self.answer: str = outcome.answer
+        self.review: bool = outcome.review
+        self.evidence: Optional[ComputedEvidence] = outcome.evidence
+        self.calc = outcome.evidence.calc if outcome.evidence else None
+        self.table = outcome.evidence.table if outcome.evidence else None
+        self.fact: Optional[str] = fact_line(outcome.evidence) if outcome.evidence else None
+
+    @property
+    def fact_source(self) -> str:
+        notes = self.evidence.notes if self.evidence else []
+        return "computed by ALIS from " + (notes[0] if notes else "the uploaded document")
 
 
 def deterministic_augment(cfg: dict, task: str, passages: list) -> Optional[Augment]:
-    """Return an authoritative COMPUTED block for a ranking/aggregation step over a parseable uploaded budget
-    table, a REFUSAL when the table's structure is not reliable enough to compute over, or None when there is no
-    ranking intent / no table at all. Gated by the ``deterministic_tables`` flag.
+    """The engine's result for this step: computed evidence, a refusal, or None when it does not engage
+    (flag off, no calculation requested, no uploaded passages, or an uncomputable total).
 
-    Refusal conditions (the program never computes a global result over an unreliable table):
-      - incomplete table coverage, or row-to-value association uncertain (CanonicalTable.complete is False);
-      - the value column cannot be reliably distinguished (ambiguous headers);
-      - the computed value cannot be attributed to a source (no source hash)."""
+    It never raises. An error nobody planned for, anywhere past the flag, comes back as a refusal (calc.failure):
+    in a component whose job is that figures are right, falling through to an unchecked answer is the one outcome
+    that must not happen. The log line carries the error's class only, never its message (which can quote the
+    document)."""
     if not flag(cfg, "deterministic_tables"):
         return None
-    intent = ranking_intent(task)
-    if not intent:
-        return None
-    table = table_from_passages(passages)
-    if table is None:
-        return None
-    col = _value_column(table)
-    if not table.source_hash:
-        return _refusal(table, "the computed value cannot be attributed to a source")
-    from app.evidence.contract import DeterministicCalc
+    request = None
     try:
-        if intent["op"] == "total":
-            total = table.total(col)
-            block = (f"\n\nCOMPUTED FROM THE SOURCE TABLE (program-computed; state this EXACTLY, do not recompute):\n"
-                     f"- Total of the {col} column: ${total:,}")
-            calc = DeterministicCalc(operation="total", column=col, result=total, table_id=table.table_id,
-                                     source_doc=table.source_doc, source_hash=table.source_hash)
-            return Augment(block, calc, table)
-        n = int(intent.get("n", 3))
-        ranked = table.rank(col, n=n, largest=(intent["op"] == "top_n"))
-        pcts = {r.row_id: pct for r, v, pct in table.percentages(col)}
-        lines = []
-        for i, (r, v) in enumerate(ranked, 1):
-            pct = rounded(pcts[r.row_id]) if r.row_id in pcts else None
-            if pct is not None and table.stated_total:
-                # Show the division explicitly so the answer carries the equation, not just the result.
-                lines.append(f"  {i}. {r.label} — ${v:,}  ({v:,} ÷ {table.stated_total:,} = {pct}% of the "
-                             f"${table.stated_total:,} high-end total)")
-            else:
-                lines.append(f"  {i}. {r.label} — ${v:,}")
-        block = ("\n\nCOMPUTED FROM THE SOURCE TABLE (program-computed; state these EXACTLY, in this order, "
-                 "showing each division equation as written, and do not recompute, reorder, or add others):\n"
-                 + "\n".join(lines))
-        calc = DeterministicCalc(operation="top_n", column=col, result=[[r.label, v] for r, v in ranked],
-                                 table_id=table.table_id, source_doc=table.source_doc, source_hash=table.source_hash,
-                                 inputs={"n": n})
-        return Augment(block, calc, table)
-    except TableError as e:
-        # incomplete coverage / ambiguous columns / uncertain rows -> REFUSE, never guess a global result.
-        return _refusal(table, str(e))
+        request = calculation_request(task)
+        if request is None or not session_passages(passages):
+            return None
+        outcome = compute(request, passages)
+    except Exception as e:  # noqa: BLE001 - fail closed; see the docstring
+        _log.error("deterministic table engine stopped on %s; no figure given, flagged for human review", type(e).__name__)
+        return Augment(request, failure(e, passages))
+    if outcome.refused and request.op == "total":
+        return None
+    return Augment(request, outcome)
 
 
-def verify_answer(cfg: dict, aug: Augment, model_text: str) -> tuple:
-    """Mechanically verify the model's answer reflects the computed ranking/total. Returns (ok, note). Gated by
-    ``evidence_contract``; when off, returns (True, '') so nothing is blocked."""
+def evidence_numbers(task: str, passages: list) -> set:
+    """Every number written in the uploaded passages and in the request itself."""
+    return numbers_in(task, *[(p.value.value or "") for p in session_passages(passages)])
+
+
+def check_final(aug: Augment, text: str, task: str, passages: list) -> tuple:
+    """(ok, why) for the text about to be shown against the computed evidence."""
+    return verify_final(aug.evidence, text, evidence_numbers(task, passages))
+
+
+def unverified_figures(cfg: dict, text: str, task: str, passages: list) -> list:
+    """Money figures and percentages in an answer that appear nowhere in the uploaded passages or the request.
+    Empty when ``evidence_contract`` is off or no uploaded passage grounds the step."""
+    if not flag(cfg, "evidence_contract") or not session_passages(passages):
+        return []
+    return unsupported_figures(text, evidence_numbers(task, passages), grouped=False)
+
+
+def unverified_notice(figures: list) -> str:
+    shown = ", ".join(figures[:6]) + (" and others" if len(figures) > 6 else "")
+    return (f"\n\nNote from ALIS: this answer contains figure(s) that appear nowhere in the uploaded document text "
+            f"({shown}). They were calculated or inferred by the language model and have not been verified. "
+            "Flagged for human review.")
+
+
+def verify_answer(cfg: dict, aug, model_text: str) -> tuple:
+    """Label/amount pairing check of a ranking or total against ``aug.calc``. Returns (ok, note). Gated by
+    ``evidence_contract``; when off, returns (True, '')."""
     if not flag(cfg, "evidence_contract") or aug is None:
         return True, ""
     text = model_text or ""
@@ -178,11 +152,11 @@ def verify_answer(cfg: dict, aug: Augment, model_text: str) -> tuple:
         return False, "answer lists the computed items out of the computed order"
 
     # Pairing: presence + order are not enough — the model could keep the labels in order yet swap the dollar
-    # figures between them (every value still appears somewhere). The computed block prints "<label> — $<value>",
-    # so for each row, the FIRST computed value that appears after that row's label must be the row's OWN value;
-    # if a different row's value appears first, the figures were swapped. Numbers are compared as whole tokens by
-    # normalized integer value, so a smaller value is never found inside a larger one (50,000 vs 250,000) and a
-    # trailing sentence period/comma does not defeat the match.
+    # figures between them (every value still appears somewhere). For each row, the FIRST computed value that
+    # appears after that row's label must be the row's OWN value; if a different row's value appears first, the
+    # figures were swapped. Numbers are compared as whole tokens by normalized integer value, so a smaller value
+    # is never found inside a larger one (50,000 vs 250,000) and a trailing sentence period/comma does not defeat
+    # the match.
     toks = [(m.start(), m.group().replace(",", ""))
             for m in re.finditer(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?", text)]
     norm_values = [str(row[1]) for row in aug.calc.result]

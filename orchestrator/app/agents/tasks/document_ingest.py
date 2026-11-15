@@ -71,5 +71,27 @@ class DocumentIngestAgent(TaskAgent):
         return TaskResult(
             application=job.application, output=out, requires_human_review=review,
             provenance_summary=(f"{indexed} of {len(rows)} sheets indexed to the session collection; "
-                                f"{via_ocr} via OCR, {pipeline.summary.values_flagged_unverified} flagged"),
+                                f"{via_ocr} via OCR, {pipeline.summary.values_flagged_unverified} flagged"
+                                + _flag_reasons(out.get("flagged") or {})),
             detail="document ingested", log=[f"collection {out['collection']}"])
+
+
+# What each flag reason means in a line, for the one-line provenance. The full sentence per sheet is in the
+# result's `flagged.sheets` and on each row's `flags`.
+_REASON_WORDS = {
+    "no_fields_text_page": "page(s) of text with no drawing title block or labelled measures to list (expected for a written document)",
+    "title_block_not_read": "drawing sheet(s) whose number and title couldn't be read",
+    "no_structured_fields": "sheet(s) read with no title block, room area or labelled measure found",
+    "not_read": "sheet(s) not read",
+    "no_text": "sheet(s) with no text",
+    "dxf_review": "layout(s) with something to check",
+}
+
+
+def _flag_reasons(flagged: dict) -> str:
+    """' (flagged = the read was limited there, not a problem found: 5 page(s) of text …)', or '' with none."""
+    by_reason = flagged.get("by_reason") or {}
+    if not by_reason:
+        return ""
+    parts = [f"{n} {_REASON_WORDS.get(code, code)}" for code, n in sorted(by_reason.items())]
+    return " (flagged means the read was limited there, not that a problem was found: " + "; ".join(parts) + ")"

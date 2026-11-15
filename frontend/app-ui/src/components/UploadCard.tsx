@@ -1,8 +1,11 @@
 // One document upload in the conversation: transfer progress, then sheets appearing as they're read.
 // Questions can be asked before it finishes; an answer given early says it was partial.
-// A finished card stays so the user can see what was indexed versus only stored.
+// It sits with the upload it belongs to (see placeUploads). Once the upload's result is in the conversation,
+// that result's compact summary takes over; until then a finished card stays so the user can see what was
+// indexed versus only stored.
 import { useRef, useState } from 'react'
 import { useChat } from '../state/chat'
+import { Disclosure } from './Disclosure'
 import { formatBytes, isStoredUnreadUpload, sheetCountLabel, stageLabel, transferLabel, unreadSheets, UPLOAD_STORED_UNREAD } from '../lib/uploads'
 import type { ActiveUpload } from '../types'
 
@@ -29,10 +32,35 @@ export function UploadCard({ upload }: { upload: ActiveUpload }) {
     await startUpload(file)
   }
 
+  const sheetList = (
+    <>
+      <ul data-testid="upload-sheets" className="mt-3 flex flex-col gap-1 max-h-44 overflow-y-auto pr-2">
+        {visibleSheets.map((s) => (
+          <li key={s.page} className="text-caption text-ink-2 flex gap-3">
+            <span className="w-14 shrink-0 text-ink">{s.sheet_number}</span>
+            <span className="truncate">{s.sheet_title ?? s.sheet_type}</span>
+            {s.method === 'ocr' && <span className="text-ink-3 shrink-0">read by OCR</span>}
+            {s.state !== 'indexed' && <span className="text-ink-3 shrink-0">{s.state === 'deferred' ? 'deferred' : s.state === 'failed' ? 'failed' : 'not read'}</span>}
+          </li>
+        ))}
+      </ul>
+      {sheets.length > sheetLimit && (
+        <button
+          type="button"
+          data-testid="upload-sheets-more"
+          onClick={() => setSheetLimit(sheets.length)}
+          className="mt-2 label-caps text-ink-3 hover:text-ink focus-quiet"
+        >
+          Show all {sheets.length} sheets
+        </button>
+      )}
+    </>
+  )
+
   return (
-    <div data-testid="upload-card" className="border border-line bg-paper-2 rounded-lg px-5 py-4 animate-fade-in">
+    <div data-testid="upload-card" data-phase={upload.phase} className="border border-line bg-paper-2 rounded-lg px-4 py-3 animate-fade-in">
       <div className="flex items-baseline justify-between gap-4">
-        <span className="text-ink text-body truncate">{upload.filename}</span>
+        <span className="text-ink text-[0.9rem] truncate">{upload.filename}</span>
         <span className="text-caption text-ink-3 shrink-0">{formatBytes(upload.size)}</span>
       </div>
 
@@ -106,28 +134,11 @@ export function UploadCard({ upload }: { upload: ActiveUpload }) {
         <p className="mt-2 text-caption text-ink-3" data-testid="upload-stored-unread">{UPLOAD_STORED_UNREAD}</p>
       )}
 
-      {sheets.length > 0 && (
-        <ul data-testid="upload-sheets" className="mt-3 flex flex-col gap-1 max-h-56 overflow-y-auto">
-          {visibleSheets.map((s) => (
-            <li key={s.page} className="text-caption text-ink-2 flex gap-3">
-              <span className="w-14 shrink-0 text-ink">{s.sheet_number}</span>
-              <span className="truncate">{s.sheet_title ?? s.sheet_type}</span>
-              {s.method === 'ocr' && <span className="text-ink-3 shrink-0">read by OCR</span>}
-              {s.state !== 'indexed' && <span className="text-ink-3 shrink-0">{s.state === 'deferred' ? 'deferred' : s.state === 'failed' ? 'failed' : 'not read'}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
-      {sheets.length > sheetLimit && (
-        <button
-          type="button"
-          data-testid="upload-sheets-more"
-          onClick={() => setSheetLimit(sheets.length)}
-          className="mt-2 label-caps text-ink-3 hover:text-ink focus-quiet"
-        >
-          Show all {sheets.length} sheets
-        </button>
-      )}
+      {/* While sheets are being read they appear here as they arrive. Once reading has finished the list
+          folds behind a disclosure, so a finished upload is a compact status, not a standing list. */}
+      {sheets.length > 0 && (done
+        ? <Disclosure testid="upload-sheets-disclosure" label="Sheets" summary={`${sheets.length} listed`} className="mt-2">{sheetList}</Disclosure>
+        : sheetList)}
       {unread.length > 0 && <p className="mt-2 text-caption text-ink-3">{unread[0].note}</p>}
     </div>
   )

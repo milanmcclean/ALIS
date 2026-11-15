@@ -44,7 +44,7 @@ export function Sidebar() {
           aria-label="Go to home"
           className="flex items-center rounded-md focus-quiet hover:opacity-80 transition-opacity duration-250 ease-glide"
         >
-          {c ? <Mark width={26} /> : <Logo width={168} />}
+          {c ? <Mark width={26} /> : <Logo width={198} />}
         </button>
         {!c && (
           <RailButton title="Collapse sidebar" onClick={toggleSidebar}>

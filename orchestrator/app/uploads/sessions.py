@@ -147,7 +147,7 @@ def documents(cfg: dict, session_id: str) -> Optional[dict]:
         parts = _read_parts(cfg, session_id)
     if not rec:
         return None
-    pending, unavailable, unread, sets = [], [], [], []
+    pending, unavailable, unread, sets, flags = [], [], [], [], []
     for upload_id, upload in rec["uploads"].items():
         name = upload.get("filename") or upload_id
         if upload.get("state") in ("queued", "running"):
@@ -160,8 +160,37 @@ def documents(cfg: dict, session_id: str) -> Optional[dict]:
             unavailable.append(name)
             continue
         unread.extend({"filename": name, "sheet": u.get("sheet"), "note": u.get("note")} for u in part.get("unread") or [])
+        flags.extend(sheet_flags(name, sets[-1][1], part.get("unread") or []))
     return {"document_set": _merge(session_id, sets), "pending": pending, "unavailable": unavailable, "unread": unread,
-            "uploads": len(rec["uploads"])}
+            "flags": flags, "uploads": len(rec["uploads"])}
+
+
+def sheet_flags(filename: str, document_set: DocumentSet, unread: list) -> list:
+    """Why each flagged sheet of one upload is flagged: [{filename, page, sheet, code, message}].
+
+    A set saved since flags were recorded carries each sheet's own reasons. An older set carries only the count,
+    so its reasons are worked out from what was saved, by the rule the count was made with: a sheet that wasn't
+    read, or a sheet with no title-block field, no room area and no callout. That reproduces the saved count for
+    PDFs and images. It can't recover a DXF layout's geometry warnings, which older sets didn't keep."""
+    notes = {u.get("sheet"): u.get("note") for u in unread}
+    out = []
+    for n, sheet in enumerate(document_set.sheets, 1):
+        page = sheet.page or n
+        if sheet.flags:
+            out.extend({"filename": filename, "page": page, "sheet": sheet.sheet_number, "code": f.code,
+                        "message": f.message} for f in sheet.flags)
+        elif sheet.page is not None:
+            continue  # saved with flags recorded, and this sheet has none
+        elif sheet.sheet_number in notes:
+            note = (notes[sheet.sheet_number] or "it could not be read").rstrip(".")
+            out.append({"filename": filename, "page": page, "sheet": sheet.sheet_number, "code": "not_read",
+                        "message": f"This sheet was not read: {note}. Nothing on it was extracted."})
+        elif not sheet.spaces and not sheet.callouts and not any(sheet.title_block.model_dump().values()):
+            out.append({"filename": filename, "page": page, "sheet": sheet.sheet_number, "code": "no_structured_fields",
+                        "message": "The text on this page was read and can be searched, but no title-block field, room "
+                                   "area or labelled measure was found on it. This limits what could be listed from the "
+                                   "page; it is not a problem found in the document."})
+    return out
 
 
 def upload_texts(cfg: dict, session_id: str) -> dict:

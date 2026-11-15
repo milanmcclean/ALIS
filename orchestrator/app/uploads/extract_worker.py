@@ -77,7 +77,16 @@ def extract_page(path: str, index: int, *, force_blind: bool, include_vector: bo
             has_vector = len(page.get_drawings()) >= vector_min_paths
         except Exception:  # noqa: BLE001 — never-fabricate: can't tell, so don't invent a blind page
             has_vector = False
-    return {"page": index + 1, "text": text, "blind": low_text and (has_raster or has_vector),
+    blind = low_text and (has_raster or has_vector)
+    layout = None
+    if not blind and text.strip():
+        # Where the text sits: the title block's number and title, and each labelled measure with its dimension.
+        try:
+            from app.parser.sheet_layout import read_sheet
+            layout = read_sheet(page)
+        except Exception:  # noqa: BLE001 — the text is still indexed; the sheet is reported as not identified
+            layout = None
+    return {"page": index + 1, "text": text, "blind": blind, "layout": layout,
             "reason": "image_dominant_no_text_layer" if has_raster else "vector_no_text_layer",
             "width": float(page.rect.width), "height": float(page.rect.height)}
 

@@ -10,7 +10,7 @@ import {
   type XhrLike,
 } from '../src/lib/uploads.ts'
 import {
-  CHECKLIST_MODE, PLAN_REVIEW_MODE, checklistBlocker, checklistInstruction, chosenChecklist, conversationHasDocuments, keepsConversation,
+  CHECKLIST_MODE, PLAN_REVIEW_MODE, checklistBlocker, checklistInstruction, chosenChecklist, conversationHasDocuments,
   readingDocuments, restoredModeId, loadDismissedExamples, saveDismissedExamples, visibleChecklists, onlyExamples,
 } from '../src/lib/checklists.ts'
 
@@ -463,12 +463,6 @@ test('a conversation that ran a checklist reopens there, and others keep their o
   assert.equal(restoredModeId('research', []), 'research')
 })
 
-test('choosing the checklist capability keeps a conversation only if it has documents', () => {
-  assert.equal(keepsConversation(CHECKLIST_MODE, [uploadMessage]), true)
-  assert.equal(keepsConversation(CHECKLIST_MODE, [question]), false)
-  assert.equal(keepsConversation('research', [uploadMessage]), false)
-})
-
 test('a sole REAL checklist is already chosen; a lone example is never forced; several wait for a choice', () => {
   assert.equal(chosenChecklist([], null), null)
   // A lone EXAMPLE is NOT force-selected — the user can start without it (no undismissable example).
@@ -543,11 +537,7 @@ test('an upload still sending blocks a checklist only where it started', () => {
   assert.equal(readingDocuments([{ ...base, startedIn: null }], 'c2'), false)
 })
 
-test('a plan review keeps its conversation and reopens on itself', () => {
-  const docs = [{ role: 'user' as const, meta: { upload_id: 'up-1' } }]
-  assert.equal(keepsConversation(PLAN_REVIEW_MODE, docs), true)
-  assert.equal(keepsConversation(PLAN_REVIEW_MODE, []), false)
-  assert.equal(keepsConversation('research', docs), false)
+test('a plan review reopens on itself', () => {
   assert.equal(restoredModeId('document_read', [{ meta: { mode: PLAN_REVIEW_MODE } }]), PLAN_REVIEW_MODE)
   assert.equal(restoredModeId('document_read', [{ meta: { mode: CHECKLIST_MODE } }]), CHECKLIST_MODE)
   assert.equal(restoredModeId('knowledge_qa', [{ meta: {} }]), 'knowledge_qa')

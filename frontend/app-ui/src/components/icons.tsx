@@ -105,6 +105,14 @@ export function ChevronIcon({ size = 18, dir = 'left' }: { size?: number; dir?: 
     </svg>
   )
 }
+// A small disclosure caret: points right when closed, down when open.
+export function CaretIcon({ open = false, size = 10 }: { open?: boolean; size?: number }) {
+  return (
+    <svg {...ui(size)} strokeWidth={2} aria-hidden="true" className="shrink-0">
+      <polyline points={open ? '5 9 12 16 19 9' : '9 5 16 12 9 19'} />
+    </svg>
+  )
+}
 export function SearchIcon({ size = 18 }: { size?: number }) {
   return (
     <svg {...ui(size)}>

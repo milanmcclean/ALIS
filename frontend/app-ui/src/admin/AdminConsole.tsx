@@ -1,13 +1,13 @@
-// Admin / Dev Console — the privileged control surface, in its own bundle. Only the admin's sign-in names
+// Admin Console — the privileged control surface, in its own bundle. Only the admin's sign-in names
 // it, and the route that serves it doesn't exist for anyone else. Accounts, the audit log, Operations, and scoped
 // Debugging (named-service restarts and logs, with NO free-text command input anywhere). Full-screen overlay.
 import { useCallback, useEffect, useState } from 'react'
 import { api, ApiError } from './client'
 import { CloseIcon } from '../components/icons'
 import { engineRuntimeLabel } from '../lib/models'
-import type { AccountRequest, AdminConnector, AdminConnectorType, AdminUser, AuditArchive, AuditEntry, AuditFilters, AuditPage, ModelPolicy, NodeService, RosterEntry, AdminHealth, ServiceState, UserActivity } from './types'
+import type { AccountRequest, AccountRequestCounts, AccountRequestQuery, AdminAiProviders, AdminConnector, AdminConnectorType, AdminUser, AuditArchive, AuditEntry, AuditFilters, AuditPage, ModelPolicy, NodeService, RejectedCandidates, RosterEntry, AdminHealth, ServiceState, UserActivity } from './types'
 
-type Tab = 'accounts' | 'logs' | 'ops' | 'connectors' | 'debug'
+type Tab = 'accounts' | 'logs' | 'ops' | 'connectors' | 'providers' | 'debug'
 
 // Platform roles shown with a readable, consistent label. Display only: authorization stays with the
 // server's role field (admin vs member), which this never rewrites. Firm roles such as Architect are a
@@ -35,10 +35,10 @@ export function AdminConsole({ onClose: closeConsole }: { onClose: () => void })
   }, [closeConsole])
 
   return (
-    <div className="fixed inset-0 z-[70] bg-black/95 backdrop-blur-sm flex flex-col animate-fade-in">
+    <div className="fixed inset-0 z-[70] bg-black flex flex-col animate-fade-in">
       <header className="h-16 shrink-0 border-b border-line flex items-center justify-between px-8">
         <div className="flex items-center gap-4">
-          <span className="label-caps text-ink">Admin · Dev Console</span>
+          <span className="label-caps text-ink">Admin Console</span>
           <span className="text-caption text-ink-3">privileged · server-side admin-gated · sealed</span>
         </div>
         <button onClick={closeConsole} aria-label="Close console"
@@ -48,11 +48,11 @@ export function AdminConsole({ onClose: closeConsole }: { onClose: () => void })
       </header>
 
       <nav className="shrink-0 flex gap-1 px-8 pt-4">
-        {(['accounts', 'logs', 'ops', 'connectors', 'debug'] as Tab[]).map((t) => (
+        {(['accounts', 'logs', 'ops', 'connectors', 'providers', 'debug'] as Tab[]).map((t) => (
           <button key={t} onClick={() => setTab(t)} data-testid={`admin-tab-${t}`}
             className={`px-4 py-2 rounded-md text-caption transition-colors focus-quiet
               ${tab === t ? 'bg-surface text-ink' : 'text-ink-3 hover:text-ink hover:bg-surface/50'}`}>
-            {{ accounts: 'Accounts', logs: 'Audit log', ops: 'Operations', connectors: 'Connectors', debug: 'Debugging' }[t]}
+            {{ accounts: 'Accounts', logs: 'Audit log', ops: 'Operations', connectors: 'Connectors', providers: 'AI providers', debug: 'Debugging' }[t]}
           </button>
         ))}
       </nav>
@@ -62,6 +62,7 @@ export function AdminConsole({ onClose: closeConsole }: { onClose: () => void })
         {tab === 'logs' && <LogsTab />}
         {tab === 'ops' && <OpsTab />}
         {tab === 'connectors' && <ConnectorsTab />}
+        {tab === 'providers' && <ProvidersTab />}
         {tab === 'debug' && <DebugTab />}
       </div>
     </div>
@@ -92,6 +93,22 @@ function when(ts?: number | null) {
   return ts ? new Date(ts * 1000).toLocaleString() : 'never'
 }
 
+// A time on a request: the same readable form everywhere, with the exact UTC value on hover and for assistive
+// tech. In a request's details the exact value is also written out beside it.
+function isoTime(ts: number) {
+  return new Date(ts * 1000).toISOString()
+}
+
+function Stamp({ ts, exact }: { ts?: number | null; exact?: boolean }) {
+  if (!ts) return <>{exact ? '(none)' : 'never'}</>
+  return (
+    <>
+      <time dateTime={isoTime(ts)} title={isoTime(ts)}>{when(ts)}</time>
+      {exact && <span className="text-ink-3"> · {isoTime(ts)}</span>}
+    </>
+  )
+}
+
 function failure(e: unknown, fallback: string) {
   return e instanceof ApiError ? e.message : fallback
 }
@@ -109,11 +126,30 @@ function requestKind(kind: string) {
   return kind
 }
 
+// The request queue opens on what needs doing. Completed requests are a filter away, and archived ones are out
+// of every list but their own. The server does the filtering; this only says which view is wanted.
+type RequestView = 'pending' | 'approved' | 'rejected' | 'expired' | 'archived' | 'all'
+type RequestFilters = { view: RequestView; kind: string; who: string; from: string; to: string }
+const NO_REQUEST_FILTERS: RequestFilters = { view: 'pending', kind: '', who: '', from: '', to: '' }
+
+function requestQuery(f: RequestFilters): AccountRequestQuery {
+  const narrowed = { kind: f.kind || undefined, user: f.who.trim() || undefined, start: dayStart(f.from), end: dayEnd(f.to) }
+  if (f.view === 'archived') return { ...narrowed, archived: 'only' }
+  if (f.view === 'all') return { ...narrowed, archived: 'include' }
+  return { ...narrowed, state: f.view }
+}
+
+function requestState(state: string) {
+  return state ? state.charAt(0).toUpperCase() + state.slice(1) : 'Unknown'
+}
+
 function AccountsTab() {
   const [users, setUsers] = useState<AdminUser[]>([])
   const [roster, setRoster] = useState<RosterEntry[]>([])
   const [requests, setRequests] = useState<AccountRequest[]>([])
-  const [requestFilter, setRequestFilter] = useState('')
+  const [counts, setCounts] = useState<AccountRequestCounts | null>(null)
+  const [filters, setFilters] = useState<RequestFilters>(NO_REQUEST_FILTERS)
+  const [detail, setDetail] = useState<string | null>(null)
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [msg, setMsg] = useState<Notice>(null)
   const [open, setOpen] = useState<string | null>(null)
@@ -123,10 +159,10 @@ function AccountsTab() {
 
   const load = useCallback(async () => {
     try {
-      const [u, r, q] = await Promise.all([api.users(), api.roster(), api.accountRequests(requestFilter || undefined)])
-      setUsers(u.users); setRoster(r.roster); setRequests(q.requests)
+      const [u, r, q] = await Promise.all([api.users(), api.roster(), api.accountRequests(requestQuery(filters))])
+      setUsers(u.users); setRoster(r.roster); setRequests(q.requests); setCounts(q.counts ?? null)
     } catch (e) { setMsg({ kind: 'err', text: failure(e, 'load failed') }) }
-  }, [requestFilter])
+  }, [filters])
   useEffect(() => { load() }, [load])
 
   async function act<T>(run: () => Promise<T>, ok: string) {
@@ -147,27 +183,50 @@ function AccountsTab() {
 
       <Section title="Account requests">
         <div className="flex flex-wrap items-end gap-3 mb-3">
-          <Sel label="State" value={requestFilter} onChange={setRequestFilter} testid="account-request-filter"
-            options={[['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['expired', 'Expired']]} />
+          <Sel label="Show" value={filters.view} onChange={(v) => setFilters({ ...filters, view: v as RequestView })} testid="account-request-filter" allowEmpty={false}
+            options={[['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['expired', 'Expired'], ['archived', 'Archived'], ['all', 'All']]} />
+          <Sel label="Type" value={filters.kind} onChange={(v) => setFilters({ ...filters, kind: v })} testid="account-request-kind"
+            options={[['display_name', 'Name'], ['email', 'Email'], ['password_recovery', 'Password recovery']]} />
+          <Inp label="User" value={filters.who} onChange={(v) => setFilters({ ...filters, who: v })} placeholder="name, username or email" testid="account-request-user" />
+          {/* the date range is one control: From and To wrap together, never one alone */}
+          <div className="flex flex-wrap items-end gap-3">
+            <Inp label="From" type="date" value={filters.from} onChange={(v) => setFilters({ ...filters, from: v })} testid="account-request-from" />
+            <Inp label="To" type="date" value={filters.to} onChange={(v) => setFilters({ ...filters, to: v })} testid="account-request-to" />
+            <Quiet testid="account-request-reset" onClick={() => setFilters(NO_REQUEST_FILTERS)}>Reset</Quiet>
+          </div>
         </div>
+        {counts && (
+          <div className="text-micro text-ink-3 mb-3" data-testid="account-request-counts">
+            {counts.pending} pending · {counts.approved} approved · {counts.rejected} rejected · {counts.expired} expired · {counts.archived} archived
+          </div>
+        )}
         <div className="rounded-lg border border-line divide-y divide-line-soft" data-testid="account-requests">
-          {requests.length === 0 && <Empty>No requests in this view.</Empty>}
+          {requests.length === 0 && <Empty>{filters.view === 'pending' ? 'No requests are waiting.' : 'No requests in this view.'}</Empty>}
           {requests.map((r) => (
             <div key={r.id} data-testid={`account-request-${r.id}`} className="px-3 py-3 text-caption">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-ink">{r.display_name || r.username}</span>
                 <span className="text-ink-3">{r.username}</span>
                 <span className="px-2 py-0.5 rounded-full border text-micro border-line text-ink-3">{requestKind(r.kind)}</span>
-                <span className="text-ink-3 text-micro">{r.state}</span>
+                <span data-testid={`account-request-state-${r.id}`} className={`px-2 py-0.5 rounded-full border text-micro ${r.state === 'pending' ? 'border-accent-soft text-accent' : 'border-line text-ink-3'}`}>{requestState(r.state)}</span>
+                {r.archived && <span data-testid={`account-request-archived-${r.id}`} className="px-2 py-0.5 rounded-full border text-micro border-line text-ink-3">Archived</span>}
+                <span className="flex-1" />
+                <span className="text-ink-3 text-micro">requested <Stamp ts={r.created_at} /></span>
               </div>
               {r.kind !== 'password_recovery' && r.proposed && (
-                <div className="text-ink-2 mt-1">Requested: {r.proposed}</div>
+                <div className="text-ink-2 mt-1">Requested: {r.proposed}{r.previous ? ` (was ${r.previous})` : ''}</div>
               )}
               {r.kind === 'password_recovery' && (
                 <div className="text-ink-3 mt-1">No password is shown. Approving this does not reset the password and does not send email. On this machine, run reset_password.py and pass the new password to the person in person.</div>
               )}
               {r.requester_note && <div className="text-ink-3 mt-1">{r.requester_note}</div>}
               {r.admin_note && <div className="text-ink-3 mt-1">Note: {r.admin_note}</div>}
+              {r.state !== 'pending' && (
+                <div className="text-ink-3 text-micro mt-1">
+                  {requestState(r.state)}{r.resolved_by_name ? ` by ${r.resolved_by_name}` : ''}{r.resolved_at ? <>, <Stamp ts={r.resolved_at} /></> : ''}
+                  {r.archived ? <> · archived{r.archived_by_name ? ` by ${r.archived_by_name}` : ''}{r.archived_at ? <>, <Stamp ts={r.archived_at} /></> : ''}</> : ''}
+                </div>
+              )}
               {r.state === 'pending' && (
                 <div className="flex flex-wrap items-end gap-2 mt-3">
                   <Inp label="Note" value={notes[r.id] ?? ''} onChange={(v) => setNotes((n) => ({ ...n, [r.id]: v }))} />
@@ -175,8 +234,23 @@ function AccountsTab() {
                   <Quiet testid={`account-request-reject-${r.id}`} onClick={() => act(() => api.resolveAccountRequest(r.id, 'rejected', notes[r.id]), `Rejected ${requestKind(r.kind)} for ${r.username}`)}>Reject</Quiet>
                 </div>
               )}
+              <div className="flex flex-wrap items-center gap-2 mt-3">
+                <Quiet testid={`account-request-details-${r.id}`} onClick={() => setDetail(detail === r.id ? null : r.id)}>{detail === r.id ? 'Hide details' : 'Details'}</Quiet>
+                {r.state !== 'pending' && !r.archived && (
+                  <Quiet testid={`account-request-archive-${r.id}`} onClick={() => act(() => api.archiveAccountRequest(r.id), `Archived the ${requestKind(r.kind).toLowerCase()} request from ${r.username}. It is under Archived, in full.`)}>Archive</Quiet>
+                )}
+                {r.archived && (
+                  <Quiet testid={`account-request-unarchive-${r.id}`} onClick={() => act(() => api.unarchiveAccountRequest(r.id), `Returned the ${requestKind(r.kind).toLowerCase()} request from ${r.username} to ${requestState(r.state)}.`)}>Return to list</Quiet>
+                )}
+              </div>
+              {detail === r.id && <RequestDetail r={r} />}
             </div>
           ))}
+        </div>
+        <div className="text-micro text-ink-3 mt-3 leading-relaxed" data-testid="account-request-policy">
+          Archiving takes a completed request out of the working lists and keeps it, with every detail, under Archived.
+          Nothing here deletes a request, and an archived one can't return as pending. Approvals, rejections, archiving and
+          returning are each recorded in the audit log.
         </div>
       </Section>
 
@@ -306,6 +380,148 @@ function UserDetail({ user, act, onGone }: { user: AdminUser; act: <T>(run: () =
           </>
         ) : <Empty>{activityFailed ? "Couldn't load this account's activity." : 'Loading…'}</Empty>}
       </div>
+    </div>
+  )
+}
+
+// Everything a request holds, as it was made and resolved. The same for an archived request as for any other.
+function RequestDetail({ r }: { r: AccountRequest }) {
+  const rows: [string, React.ReactNode][] = [
+    ['Request', r.id],
+    ['Type', requestKind(r.kind)],
+    ['Status', `${requestState(r.state)}${r.archived ? ' · archived' : ''}`],
+    ['Requested by', [r.display_name, r.username, r.email].filter(Boolean).join(' · ') || '(account removed)'],
+    ['Requested', r.kind === 'password_recovery' ? 'Help signing in. No password is held on a request.' : r.proposed || '(none)'],
+    ['Replaced', r.kind === 'password_recovery' ? '(not applicable)' : r.previous || (r.state === 'approved' ? '(not recorded for this request)' : '(nothing was changed)')],
+    ['Their note', r.requester_note || '(none)'],
+    ['Admin note', r.admin_note || '(none)'],
+    ['Made', <Stamp ts={r.created_at} exact />],
+    ['Resolved', r.resolved_at ? <><Stamp ts={r.resolved_at} exact />{r.resolved_by_name ? ` by ${r.resolved_by_name}` : ''}</> : '(not resolved)'],
+    ['Expiry', <Stamp ts={r.expires_at} exact />],
+    ['Archived', r.archived ? <><Stamp ts={r.archived_at} exact />{r.archived_by_name ? ` by ${r.archived_by_name}` : ''}</> : '(not archived)'],
+  ]
+  return (
+    <dl data-testid={`account-request-detail-${r.id}`} className="mt-3 grid grid-cols-[110px_1fr] gap-x-3 gap-y-1 text-micro">
+      {rows.map(([k, v]) => (
+        <div key={k} className="contents"><dt className="text-ink-3">{k}</dt><dd className="text-ink-2 break-all whitespace-pre-wrap">{v}</dd></div>
+      ))}
+    </dl>
+  )
+}
+
+// ── External AI providers (read-only) ────────────────────────────────────────
+// The switch is the UI API service's own configuration, so this shows it and has nothing to change it with.
+// Opening the tab reads one admin route on this server. It contacts no provider.
+function ProvidersTab() {
+  const [info, setInfo] = useState<AdminAiProviders | null>(null)
+  const [failed, setFailed] = useState(false)
+
+  const load = useCallback(async () => {
+    try { setInfo(await api.aiProviders()); setFailed(false) }
+    catch { setInfo(null); setFailed(true) }
+  }, [])
+  useEffect(() => { load() }, [load])
+
+  if (failed) {
+    return (
+      <div className="max-w-[920px]" data-testid="admin-providers">
+        <Banner msg={{ kind: 'err', text: "This server didn't report its external-provider state, so nothing is shown here as on or off." }} />
+        <Quiet onClick={load}>Check again</Quiet>
+      </div>
+    )
+  }
+  if (!info) return <div className="max-w-[920px]" data-testid="admin-providers"><Empty>Loading…</Empty></div>
+
+  const on = info.enabled
+  return (
+    <div className="max-w-[920px]" data-testid="admin-providers">
+      <div data-testid="provider-state" data-enabled={on ? 'true' : 'false'}
+        className={`mb-6 rounded-md border px-3 py-2.5 text-caption leading-relaxed ${on ? 'border-[#7a3a3a] text-[#e6a8a8]' : 'border-line text-ink-2'}`}>
+        {on
+          ? 'External AI providers are ON for this deployment. A user who adds their own provider can send a request outside the building, one request at a time, with their consent.'
+          : 'External AI providers are OFF for this deployment. Nothing a user asks is sent outside the building. Answers come from the local models.'}
+      </div>
+
+      <Section title="State">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+          <Fact label="External providers" value={on ? 'On' : 'Off'} testid="provider-fact-enabled" />
+          <Fact label="Default inference" value={info.default_inference === 'local' ? 'Local models, on-premises' : info.default_inference} />
+          <Fact label="Managed by" value={info.managed_by === 'server_configuration' ? 'Server configuration' : info.managed_by} testid="provider-fact-managed" />
+          <Fact label="A change takes effect" value={info.restart_required ? `After ${info.setting.service} restarts` : 'Immediately'} />
+        </div>
+        <Quiet onClick={load}>Check now</Quiet>
+      </Section>
+
+      <Section title="How this is changed, and by whom">
+        <div className="rounded-lg border border-line bg-paper-2/30 px-3 py-3 text-caption text-ink-2 leading-relaxed" data-testid="provider-authority">
+          <p>
+            There is no switch for this in the console. It belongs to the configuration of {info.setting.service}: the
+            setting <code className="text-ink">{info.setting.name}</code>, which is on only when it is exactly <code className="text-ink">{info.setting.on_value}</code>.
+            Right now it is {info.setting.present ? (on ? 'set to that value' : 'set to another value, which counts as off') : 'not set, which is off'}.
+          </p>
+          <p className="mt-2">
+            Whoever administers the application server changes that setting there and restarts {info.setting.service}. Until then this page, and
+            the notice users see under Connectors, stay as they are.
+          </p>
+          <p className="mt-2">
+            Turning it on allows office content to leave the building, so it is the system owner's decision. The console's admin account can
+            see the state here and cannot change it.
+          </p>
+        </div>
+      </Section>
+
+      <Section title={`Approved provider types (${info.kinds.length})`}>
+        <div className="rounded-lg border border-line divide-y divide-line-soft" data-testid="provider-kinds">
+          {info.kinds.length === 0 && <Empty>No provider type is supported.</Empty>}
+          {info.kinds.map((k) => (
+            <div key={k.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5 text-caption">
+              <span className="text-ink w-[200px]">{k.label}</span>
+              <span className="text-ink-3 flex-1 min-w-[240px]">{k.description}</span>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Data leaving the building">
+        <div className="rounded-md border border-[#7a3a3a] bg-paper-2/40 px-3 py-2.5 text-caption text-ink-2 leading-relaxed mb-3" data-testid="provider-egress">
+          {info.disclosure}
+        </div>
+        <ul className="text-caption text-ink-3 leading-relaxed list-disc pl-5 space-y-1" data-testid="provider-protections">
+          <li>While providers are off, the server refuses to add one, to check one, and to send anything to one. It contacts nothing.</li>
+          <li>When on, each user adds their own provider with their own key. The key is stored encrypted for that user and is never shown again, to them or to the admin.</li>
+          <li>Each message to a provider needs that user's consent for that one request. The local models stay the default.</li>
+          <li>
+            A provider's address must resolve to public internet addresses. Addresses on this network are refused
+            {info.private_hosts.length ? `, except the hosts the server's configuration names: ${info.private_hosts.join(', ')}.` : '; the server names no exceptions.'}
+          </li>
+          <li>Adding, checking, using and removing a provider are recorded in the audit log, without the message or the key.</li>
+        </ul>
+      </Section>
+
+      <Section title={`Stored by users (${info.usage.providers})`}>
+        <div className="rounded-lg border border-line divide-y divide-line-soft" data-testid="provider-usage">
+          {info.usage.users.length === 0 && <Empty>Nobody has a provider stored.</Empty>}
+          {info.usage.users.map((u) => (
+            <div key={u.username} className="flex items-center gap-3 px-3 py-2.5 text-caption">
+              <span className="text-ink flex-1 truncate">{u.username}</span>
+              <span className="text-ink-3">{u.providers} stored</span>
+            </div>
+          ))}
+        </div>
+        <div className="text-micro text-ink-3 mt-3 leading-relaxed">
+          {info.usage.stored_keys} encrypted key(s) held. Counts only: names, addresses and keys are not shown here. A user can remove
+          their own stored provider at any time, also while providers are off{on ? '' : '; a stored one cannot be used until they are on'}.
+        </div>
+      </Section>
+    </div>
+  )
+}
+
+function Fact({ label, value, testid }: { label: string; value: string; testid?: string }) {
+  return (
+    <div className="rounded-lg border border-line bg-paper-2/30 px-3 py-2.5">
+      <div className="label-caps mb-1">{label}</div>
+      <div className="text-caption text-ink" data-testid={testid}>{value}</div>
     </div>
   )
 }
@@ -707,6 +923,8 @@ function DebugTab() {
         )}
       </Section>
 
+      <ReviewDiagnostics />
+
       <Section title="Service logs">
         <div className="flex flex-wrap items-end gap-2 mb-3">
           {targets.map((t) => (
@@ -724,6 +942,55 @@ function DebugTab() {
         </pre>
       </Section>
     </div>
+  )
+}
+
+// What a plan review's vision read raised and the review did not keep, for one job. Read-only, and each read is
+// recorded in the audit log. These were not confirmed, so they are shown here and not in the conversation.
+function ReviewDiagnostics() {
+  const [id, setId] = useState('')
+  const [found, setFound] = useState<RejectedCandidates | null>(null)
+  const [msg, setMsg] = useState<Notice>(null)
+
+  async function load() {
+    setMsg(null); setFound(null)
+    try { setFound(await api.rejectedCandidates(id.trim())) }
+    catch (e) { setMsg({ kind: 'err', text: failure(e, 'could not read that review') }) }
+  }
+
+  return (
+    <Section title="Plan review: discarded candidates">
+      <div className="text-caption text-ink-3 mb-3 leading-relaxed">
+        What a review's vision read raised and the review did not keep. They were not confirmed and are not findings. Users see only how many there were.
+      </div>
+      <Banner msg={msg} />
+      <div className="flex flex-wrap items-end gap-3 mb-3">
+        <Inp label="Job or result message id" value={id} onChange={setId} placeholder="job-… or msg-…" testid="diagnostics-id" />
+        <Btn testid="diagnostics-load" disabled={!id.trim()} onClick={load}>Show</Btn>
+      </div>
+      {found && (
+        <div data-testid="diagnostics-result">
+          <div className="text-micro text-ink-3 mb-2">
+            {found.count} discarded · review by {found.owner || 'a removed account'} · job {found.job_id ?? '(unknown)'}
+          </div>
+          <div className="rounded-lg border border-line divide-y divide-line-soft">
+            {found.rejected_candidates.length === 0 && <Empty>This review discarded nothing.</Empty>}
+            {found.rejected_candidates.map((c) => (
+              <div key={c.candidate_id} className="px-3 py-2.5 text-caption" data-testid={`diagnostics-${c.candidate_id}`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-ink-2">{c.file}, page {c.page}{c.sheet ? ` (${c.sheet})` : ''}</span>
+                  <span className="px-2 py-0.5 rounded-full border text-micro border-line text-ink-3">not kept</span>
+                </div>
+                <div className="text-ink-3 mt-1">{c.reason_text}</div>
+                <div className="text-ink-2 mt-1">Unconfirmed claim: {c.claim}</div>
+                {c.quote && <div className="text-ink-3 mt-1">It read: {c.quote}{c.second_quote ? ` · ${c.second_quote}` : ''}</div>}
+                {c.verifier_note && <div className="text-ink-3 mt-1">Second look: {c.verifier_note}</div>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </Section>
   )
 }
 
@@ -797,11 +1064,11 @@ function Empty({ children }: { children: React.ReactNode }) {
   return <div className="text-caption text-ink-3 px-1">{children}</div>
 }
 
-function Inp(props: { label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string }) {
+function Inp(props: { label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string; testid?: string }) {
   return (
     <label className="flex flex-col gap-1.5">
       <span className="label-caps">{props.label}</span>
-      <input type={props.type ?? 'text'} value={props.value} placeholder={props.placeholder}
+      <input type={props.type ?? 'text'} value={props.value} placeholder={props.placeholder} data-testid={props.testid}
         onChange={(e) => props.onChange(e.target.value)}
         className="h-10 px-3 rounded-md bg-paper border border-line text-[0.9rem] text-ink placeholder:text-ink-3 outline-none focus:border-ink min-w-[220px]" />
     </label>

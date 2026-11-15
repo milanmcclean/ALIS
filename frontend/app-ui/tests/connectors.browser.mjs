@@ -50,7 +50,8 @@ async function attachMocks(page, who) {
     if (path === '/api/status') return json(route, 200, { orchestrator: 'ok', queue: { queued: 0, running: 0 } })
     // Personal AI providers now render in the same modal; load them cleanly so no error alert appears.
     if (path === '/api/me/ai-providers' && method === 'GET') {
-      return json(route, 200, { providers: store.providers, disclosure: 'These are external services. Selecting one routes that request outside the building; local inference stays the default.' })
+      // enabled: the stored-secrets form is offered only while providers are enabled, and this suite saves one.
+      return json(route, 200, { enabled: true, providers: store.providers, disclosure: 'These are external services. Selecting one routes that request outside the building; local inference stays the default.' })
     }
     if (path === '/api/me/secrets' && method === 'GET') {
       return json(route, 200, { secrets: store.secrets })

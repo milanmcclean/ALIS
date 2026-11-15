@@ -122,6 +122,7 @@ class QdrantRetriever:
         self._index_ids: dict = {}
         self._index_count = -1
         self._index_sig = None
+        self._index_session = False
         self._index_checked = 0.0
         self._index_lock = threading.Lock()
 
@@ -159,6 +160,10 @@ class QdrantRetriever:
                     self._index = LexicalIndex(Doc(pid, p.get("text") or "", p.get("source_relpath") or p.get("source") or "")
                                                for pid, p in points)
                     self._index_ids = {pid: i for i, (pid, _) in enumerate(points)}
+                    # A collection holding only a conversation's own uploads (every point is session-scoped). The
+                    # curated collection never is, so nothing about curated retrieval depends on this.
+                    self._index_session = bool(points) and all(
+                        (p or {}).get("source_scope") == "session" for _pid, p in points)
                     self._index_sig = sig
                     self._index_count = len(points)
             return self._index
@@ -221,7 +226,13 @@ class QdrantRetriever:
         # Asked about a named project, a passage that never mentions it isn't evidence, however well it fits:
         # another project's "main level: 5,800 SF" answers the words of the question and is simply wrong.
         within = set(named) if names and named else None
-        ranked = hybrid_rank(query, dense, index, pool=CANDIDATE_POOL, named_dense=named_dense, within=within)
+        # In a conversation's own upload, a word of the question that occurs nowhere in the upload (typically the
+        # user's name for the document: "the ROM", "the proposal") must not sink every passage below the lexical
+        # floor: the uploaded document would then drop out of its own conversation whenever the short question
+        # also scores under the cosine floor. The share is measured over the terms the upload does contain. A
+        # question none of whose terms occur in the upload still returns nothing.
+        ranked = hybrid_rank(query, dense, index, pool=CANDIDATE_POOL, named_dense=named_dense, within=within,
+                             known_only=self._index_session)
         # Always the store's current copy: a point removed since the index was built isn't returned here.
         wanted = ranked[:max(RERANK_CANDIDATES, k * 2)]
         current = {p.id: p for p in self.store.fetch([index.docs[r["i"]].id for r in wanted])}

@@ -1,4 +1,4 @@
-"""Proof that the deterministic table engine and contract verification fire on the real Executor path
+"""Proof that the deterministic table engine and the final-answer check fire on the real Executor path
 (app/agents/core/executor.py), over a retrieved two-column budget page, rather than only as a standalone library:
   - flag ON: the Executor puts the program-computed top 3 in the model prompt;
   - a compliant answer verifies and is not flagged;
@@ -32,13 +32,15 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 
 passage = QdrantRetriever(store=None, embed_fn=lambda xs: [0.0])._passage(payload(), 0.9)
-MARKER = "COMPUTED FROM THE SOURCE TABLE"
+MARKER = "COMPUTED FROM THE SOURCE TABLE"          # the removed instruction block; must never be in a prompt again
+FACT_SOURCE = "[src: computed by ALIS from "       # how the computed evidence is labelled in the evidence list
 
 
 def computed_section(prompt: str) -> str:
-    """The part of the prompt from the computed block on. The grounding passage above it already carries every
-    figure on the page, so the block's contents are checked here, not anywhere in the prompt."""
-    return prompt.split(MARKER, 1)[1] if MARKER in prompt else ""
+    """The computed-evidence line of the prompt. The grounding passage above it already carries every figure on
+    the page, so the computed line's contents are checked here, not anywhere in the prompt."""
+    lines = [ln for ln in prompt.splitlines() if FACT_SOURCE in ln]
+    return lines[0] if lines else ""
 
 
 class LLM:
@@ -64,19 +66,25 @@ good_answer = ("Top 3 by high-end cost: 1. Acoustic Treatment & Millwork — $23
 llm = LLM(good_answer)
 res = Executor(ON, llm=llm).run(TASK, {"passages": [passage], "not_found_marker": NOT_FOUND_MARKER})
 block = computed_section(llm.prompt or "")
-check("flag ON: the model prompt carries the program-COMPUTED top 3 block",
-      MARKER in (llm.prompt or "") and "231,450" in block and "206,800" in block and "198,750" in block, block[:300])
-check("flag ON: all three correct categories are in the computed block, including the two the wrong ranking omits",
+check("flag ON: the model's evidence carries the program-COMPUTED top 3 as a statement of fact",
+      "231,450" in block and "206,800" in block and "198,750" in block, block[:300])
+check("flag ON: all three correct categories are in the computed line, including the two the wrong ranking omits",
       all(x in block for x in ["Acoustic Treatment & Millwork", "Lighting Control", "Distributed Audio"]), block[:300])
-check("flag ON: a compliant answer is VERIFIED (not flagged for review)", res.requires_human_review is False,
-      res.provenance.note)
+check("flag ON: the prompt carries NO instruction block about the computation",
+      MARKER not in (llm.prompt or "") and "EXACTLY" not in (llm.prompt or "")
+      and "do not recompute" not in (llm.prompt or ""))
+check("flag ON: a compliant answer is VERIFIED and delivered as written (not flagged for review)",
+      res.requires_human_review is False and res.output == good_answer
+      and "verified in the final answer" in res.provenance.note, res.provenance.note)
 
 # 2) flag ON, the wrong ranking -> caught by verification -> requires_human_review.
 bad = LLM(WRONG)
 res_bad = Executor(ON, llm=bad).run(TASK, {"passages": [passage], "not_found_marker": NOT_FOUND_MARKER})
-check("flag ON: the wrong ranking is CAUGHT -> requires_human_review",
-      res_bad.requires_human_review is True and "deterministic-table check FAILED" in res_bad.provenance.note,
-      res_bad.provenance.note)
+order = [res_bad.output.find(x) for x in ["Acoustic Treatment & Millwork", "Lighting Control", "Distributed Audio"]]
+check("flag ON: the wrong ranking is CAUGHT and NOT delivered (the program-rendered result is)",
+      "deterministic-table check FAILED" in res_bad.provenance.note and all(o >= 0 for o in order)
+      and order == sorted(order) and "Display and Projection" not in res_bad.output
+      and "Automated Shades" not in res_bad.output, res_bad.output[:200])
 
 # 3) flag OFF -> no computed block injected, no verification -> unchanged behaviour.
 off_llm = LLM(WRONG)

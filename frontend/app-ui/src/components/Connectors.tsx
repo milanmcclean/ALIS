@@ -74,6 +74,8 @@ function ConnectorsPanel() {
   const [busy, setBusy] = useState(false)
   const [removing, setRemoving] = useState<string | null>(null)
   const [form, setForm] = useState(blankForm())
+  // Whether this deployment allows external AI providers (null until the provider section has loaded).
+  const [providersEnabled, setProvidersEnabled] = useState<boolean | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -139,14 +141,13 @@ function ConnectorsPanel() {
           <span className="text-ink-3"><PlugIcon size={20} /></span>
           <div>
             <div className="label-caps">Connectors</div>
-            <p className="text-caption text-ink-3 mt-1">Yours only. Records a workstation MCP server; it does not sign in for you.</p>
+            <p className="text-caption text-ink-3 mt-1">Your own records of workstation MCP servers. Nobody else sees them.</p>
           </div>
         </div>
 
         <div className="mt-5 rounded-lg border border-line bg-paper-2/40 px-4 py-3 text-caption text-ink-2 leading-relaxed">
-          Tokens and passwords are not stored in these fields. Saving a connector records where the server is;
-          it does not open a live session from here, and it does not let anyone else see it. A type has to be
-          offered on this system before you can add it.
+          A connector records where a server is. Saving one does not sign in or open a live session from
+          here, and tokens and passwords are never stored in these fields.
         </div>
 
         {error && <p role="alert" className="mt-4 text-caption text-[#e6a8a8]">{error}</p>}
@@ -244,9 +245,9 @@ function ConnectorsPanel() {
           )}
         </section>
 
-        <AiProviders />
+        <AiProviders onEnabled={setProvidersEnabled} />
 
-        <SecretsSection />
+        <SecretsSection canAdd={providersEnabled === true} />
       </div>
     </div>
   )
@@ -254,7 +255,20 @@ function ConnectorsPanel() {
 
 const SECRET_NAME = /^[A-Za-z0-9._:-]{1,80}$/
 
-function SecretsSection() {
+// What a stored secret is for, from the name the server files it under. One encrypted store holds
+// three kinds: the key of a linked AI provider, connector settings carried over when connector
+// records were moved to encrypted storage, and anything saved from the form below.
+function secretKind(name: string): string {
+  if (name.startsWith('aiprovider:')) return 'AI provider key'
+  if (name.startsWith('connector-legacy:')) return 'Earlier connector settings'
+  if (name.startsWith('connector:')) return 'Connector secret'
+  return 'Saved by you'
+}
+
+// Listing and removal are always available. Adding is offered only while external AI providers are
+// enabled: a secret typed in here is read by nothing in this release, so with providers off the form
+// would only invite storing values that have no use.
+function SecretsSection({ canAdd }: { canAdd: boolean }) {
   const [secrets, setSecrets] = useState<Array<{ name: string; created_at: number; updated_at: number }>>([])
   const [name, setName] = useState('')
   const [value, setValue] = useState('')
@@ -312,7 +326,9 @@ function SecretsSection() {
     <section className="mt-6" data-testid="secrets-section">
       <div className="label-caps mb-2">Stored secrets ({secrets.length})</div>
       <p className="text-caption text-ink-3 mb-3">
-        Names and dates only. The value cannot be read back, and saving one does not connect a workstation or sign you in.
+        Encrypted values kept for your account: keys for linked AI providers, connector settings carried over
+        from an earlier version, and anything saved from this window. Only names are shown; a value cannot be
+        read back. Nothing is removed unless you remove it.
       </p>
       {error && <p role="alert" className="mb-3 text-caption text-[#e6a8a8]">{error}</p>}
       {secrets.length === 0 ? (
@@ -322,6 +338,7 @@ function SecretsSection() {
           {secrets.map((s) => (
             <li key={s.name} data-testid={`secret-${s.name}`} className="px-3 py-2.5 flex items-center gap-3">
               <span className="text-[0.92rem] text-ink truncate flex-1">{s.name}</span>
+              <span data-testid="secret-kind" className="text-micro text-ink-3 shrink-0">{secretKind(s.name)}</span>
               <button
                 type="button"
                 onClick={() => remove(s.name)}
@@ -335,6 +352,12 @@ function SecretsSection() {
           ))}
         </ul>
       )}
+      {!canAdd ? (
+        <p data-testid="secrets-add-off" className="mt-4 text-caption text-ink-3">
+          New secrets can’t be added while external AI providers are turned off: nothing in this release
+          would use one.
+        </p>
+      ) : (
       <form
         data-testid="secret-form"
         onSubmit={(e) => { e.preventDefault(); save() }}
@@ -351,7 +374,10 @@ function SecretsSection() {
             data-testid="secret-value"
             className="h-10 px-3 rounded-md bg-paper-2 border border-line text-[0.9rem] text-ink placeholder:text-ink-3 outline-none focus:border-ink"
           />
-          <span className="text-caption text-ink-3">It is stored encrypted. It is never shown again in this window.</span>
+          <span className="text-caption text-ink-3">
+            It is stored encrypted and never shown again in this window. A secret saved here is only stored: it
+            does not sign you in, and no connector uses it yet.
+          </span>
         </label>
         <button
           type="submit"
@@ -363,6 +389,7 @@ function SecretsSection() {
           {busy ? 'Saving…' : 'Save secret'}
         </button>
       </form>
+      )}
     </section>
   )
 }

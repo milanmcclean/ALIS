@@ -49,7 +49,7 @@ import uploads  # noqa: E402
 from authpolicy import RateLimiter, WeakPassword, validate_password  # noqa: E402
 import store as store_module  # noqa: E402
 from modes import LiveModes  # noqa: E402
-from reports import (is_compliance_report, is_extraction, is_render_job, render_compliance_report, render_extraction,
+from reports import (bounded_text, is_compliance_report, is_extraction, is_render_job, render_compliance_report, render_extraction,
                      render_refinement)  # noqa: E402
 from store import ADMIN_ROLE, RegistrationError, ReviewError, Store, UserError  # noqa: E402
 
@@ -211,6 +211,7 @@ class ResumableBody(BaseModel):
     total: int
     conversation_id: Optional[str] = None
     sha256: Optional[str] = None
+    capability: Optional[str] = None        # the capability this upload was started under (see _declared_capability)
 
 
 class JobBody(BaseModel):
@@ -222,6 +223,7 @@ class JobBody(BaseModel):
     refinement_type: Optional[str] = None   # image refinement only: photoreal | relight | material_change | upscale
     draft_narrative: bool = False           # a checklist mode only: also draft a note, returned unverified
     run_review: bool = False                # plan review only: run it. Typed text there is a question about the plan
+    capability: Optional[str] = None        # declares the capability this conversation belongs to; must equal `mode`
 
 
 class ConversationPatch(BaseModel):
@@ -815,12 +817,17 @@ def my_account_request(body: AccountRequestBody, user: dict = Depends(current_us
 
 
 @app.get("/api/admin/account-requests")
-def admin_account_requests(state: Optional[str] = None, admin: dict = Depends(require_admin)) -> dict:
+def admin_account_requests(state: Optional[str] = None, archived: Optional[str] = None, kind: Optional[str] = None,
+                           user: Optional[str] = None, start: Optional[float] = None, end: Optional[float] = None,
+                           limit: int = 500, admin: dict = Depends(require_admin)) -> dict:
+    """The admin's request queue. Archived requests are left out unless asked for: `archived=only` shows them,
+    `archived=include` shows everything. `counts` says how many sit in each view, whatever the filters."""
     try:
-        rows = store.list_account_requests(state=state, for_admin=True)
+        rows = store.list_account_requests(state=state or None, for_admin=True, archived=archived or "exclude",
+                                           kind=kind or None, who=user or None, start=start, end=end, limit=limit)
     except UserError as e:
         raise HTTPException(400, str(e)) from None
-    return {"requests": rows}
+    return {"requests": rows, "counts": store.account_request_counts()}
 
 
 @app.post("/api/admin/account-requests/{request_id}/resolve")
@@ -833,6 +840,30 @@ def admin_resolve_account_request(request_id: str, body: AccountResolveBody,
         raise HTTPException(400, str(e)) from None
     store.record_audit(admin["username"], f"admin.account_request.{body.state.strip()}",
                        target=row.get("username") or request_id, detail=row.get("kind", ""))
+    return {"ok": True, "request": row}
+
+
+@app.post("/api/admin/account-requests/{request_id}/archive")
+def admin_archive_account_request(request_id: str, admin: dict = Depends(require_admin)) -> dict:
+    """Take a completed request out of the working queue. It keeps every detail and stays viewable under
+    Archived. Nothing is deleted, a pending request is refused, and the store records the audit entry."""
+    _admin_throttle(admin)
+    try:
+        row = store.archive_account_request(request_id, admin["id"], admin["username"])
+    except UserError as e:
+        raise HTTPException(400, str(e)) from None
+    return {"ok": True, "request": row}
+
+
+@app.post("/api/admin/account-requests/{request_id}/unarchive")
+def admin_unarchive_account_request(request_id: str, admin: dict = Depends(require_admin)) -> dict:
+    """Put an archived request back in the list it came from. Its state doesn't change, so it can't return as
+    pending."""
+    _admin_throttle(admin)
+    try:
+        row = store.unarchive_account_request(request_id, admin["id"], admin["username"])
+    except UserError as e:
+        raise HTTPException(400, str(e)) from None
     return {"ok": True, "request": row}
 
 
@@ -994,7 +1025,7 @@ def get_conversation(cid: str, user: dict = Depends(current_user)) -> dict:
         raise HTTPException(404, "conversation not found")
     return {
         "conversation": conv,
-        "messages": store.list_messages(cid),
+        "messages": [_public_message(m, user) for m in store.list_messages(cid)],
         "active_uploads": store.active_uploads(cid),
         # Unsaved inference jobs are durable BFF records too. Returning them on
         # reload lets the UI resume polling instead of losing a pending answer.
@@ -1030,21 +1061,64 @@ def delete_conversation(cid: str, user: dict = Depends(current_user)) -> dict:
     return {"deleted": cid}
 
 
+# ── a conversation's capability ──────────────────────────────────────────────
+# A conversation belongs to the capability it was opened under, when the client says which that is. It is
+# recorded once, at creation, and returned as `capability` on the conversation. From then on a job posted
+# into that conversation under another capability, or an upload declaring another, is refused before
+# anything is written or sent to the compute node. A conversation with no recorded capability (every one
+# made before this, and any made by a client that doesn't declare it) is never checked.
+def _declared_capability(value: Optional[str], offered_only: bool = False) -> Optional[str]:
+    """The capability a request declares, as a known mode id, or None if it declares none.
+
+    `offered_only` is the rule for an upload: the id must be one GET /api/modes is offering right now, so a
+    built-in mode whose feature is switched off cannot be recorded on a conversation by naming it. Declaring
+    nothing stays accepted on purpose: the SPA in production declares no capability on any upload, and the
+    current one declares none when it uploads into an existing conversation, so requiring a declaration (or
+    comparing "none" with a conversation's recorded capability) would refuse working clients. A conversation
+    with no recorded capability is never checked for a mismatch."""
+    if value is None or not value.strip():
+        return None
+    wanted = value.strip()
+    mode = next((m for m in live_modes.current() if m["id"] == wanted), None) if offered_only else live_modes.by_id(wanted)
+    if not mode:
+        shown = wanted if len(wanted) <= 64 else wanted[:64] + "…"      # never echo an arbitrary-length value
+        raise HTTPException(400, f"unknown capability {shown!r}")
+    return mode["id"]
+
+
+def _capability_label(mode_id: str) -> str:
+    mode = live_modes.by_id(mode_id)
+    return mode["label"] if mode else mode_id
+
+
+def _refuse_other_capability(conversation: dict, declared: Optional[str]) -> None:
+    recorded = conversation.get("capability")
+    if recorded and declared and declared != recorded:
+        raise HTTPException(
+            409, f"This conversation belongs to {_capability_label(recorded)}. "
+                 f"Start a new conversation to use {_capability_label(declared)}.",
+            headers={"X-ALIS-Error": "capability_mismatch", "X-ALIS-Conversation-Capability": recorded})
+
+
 @app.post("/api/uploads", status_code=202)
 async def upload_document(request: Request, filename: str, conversation_id: Optional[str] = None,
-                      user: dict = Depends(current_user)) -> dict:
+                      capability: Optional[str] = None, user: dict = Depends(current_user)) -> dict:
     """Stream a document file straight through to the orchestrator. Nothing is buffered or kept here.
     The conversation is the session: its uploads ground every later question in it."""
     cid = conversation_id
-    if cid and not store.get_conversation(user["id"], cid):
-        raise HTTPException(404, "conversation not found")
+    declared = _declared_capability(capability, offered_only=True)
+    if cid:
+        conversation = store.get_conversation(user["id"], cid)
+        if not conversation:
+            raise HTTPException(404, "conversation not found")
+        _refuse_other_capability(conversation, declared)
     length = request.headers.get("content-length")
     try:
         first = await uploads.precheck(uploads.idle_limited(request.stream()), filename, int(length) if length else None)
     except uploads.Refused as e:
         raise HTTPException(e.status, e.detail) from None
     if not cid:
-        cid = store.create_conversation(user["id"], title=filename, mode="document_read")
+        cid = store.create_conversation(user["id"], title=filename, mode=declared or "document_read", capability=declared)
     try:
         ack = await uploads.forward(ORCH_URL, first, session_id=cid, filename=filename, content_length=length,
                                     client_sha256=request.headers.get("x-upload-sha256"))
@@ -1075,8 +1149,12 @@ def _own_resumable(user: dict, upload_id: str) -> dict:
 async def begin_resumable_upload(body: ResumableBody, user: dict = Depends(current_user)) -> dict:
     """Open a chunked upload, for files too large to trust to one connection. POST /api/uploads stays
     the path for small files."""
-    if body.conversation_id and not store.get_conversation(user["id"], body.conversation_id):
-        raise HTTPException(404, "conversation not found")
+    declared = _declared_capability(body.capability, offered_only=True)
+    if body.conversation_id:
+        conversation = store.get_conversation(user["id"], body.conversation_id)
+        if not conversation:
+            raise HTTPException(404, "conversation not found")
+        _refuse_other_capability(conversation, declared)
     cid = body.conversation_id or store.new_conversation_id()
     try:
         uploads.check_name_and_size(body.filename, body.total)
@@ -1084,7 +1162,8 @@ async def begin_resumable_upload(body: ResumableBody, user: dict = Depends(curre
                                                sha256=body.sha256)
     except uploads.Refused as e:
         raise HTTPException(e.status, e.detail) from None
-    store.record_resumable(opened["upload_id"], cid, user["id"], opened["filename"], body.total, not body.conversation_id)
+    store.record_resumable(opened["upload_id"], cid, user["id"], opened["filename"], body.total, not body.conversation_id,
+                           capability=None if body.conversation_id else declared)
     return {**opened, "conversation_id": cid}
 
 
@@ -1122,7 +1201,9 @@ async def complete_resumable_upload(upload_id: str, user: dict = Depends(current
         raise HTTPException(e.status, e.detail) from None
     if not store.upload_recorded(upload_id):
         if row["conversation_new"]:
-            store.create_conversation(user["id"], title=ack["filename"], mode="document_read", cid=cid)
+            declared = row.get("capability")
+            store.create_conversation(user["id"], title=ack["filename"], mode=declared or "document_read", cid=cid,
+                                      capability=declared)
             store.resumable_conversation_created(upload_id)
         _record_accepted(user, cid, ack)
     return {**ack, "conversation_id": cid}
@@ -1198,6 +1279,121 @@ def _submission_refusal(e: Exception) -> Optional[tuple[int, str, dict]]:
 CHECKLIST_APPLICATIONS = ("checklist_check", "checklist_draft")
 
 
+# ── review diagnostics stay with the admin ───────────────────────────────────
+# A plan review's result can carry `rejected_candidates`: what the vision read raised and the review did not
+# keep. They are unconfirmed, and are diagnostics for an authorised review, not conversation content. The full
+# result is always stored. In an answer to anyone but the admin the list is replaced by
+# `rejected_candidates_count`; the admin reads the records through /api/admin/review/rejected-candidates.
+# A result with no such list is returned exactly as it is.
+#
+# ONE function decides this, `_public`, and every route that hands orchestrator result data to a signed-in
+# user goes through it: job status, job result, job cancel, and a conversation's messages. The field is
+# removed by NAME wherever it sits and whatever it holds (a list, a mapping, a string; on the envelope, under
+# `result`, nested in another field or in a row of a list), so a result shaped differently from today's cannot
+# carry it past. The text saved as the conversation message is derived from the same redacted view
+# (`_derive_content`), because that text is also what search and the review queue show.
+_REJECTED_KEY = "rejected_candidates"
+_REDACT_MAX_DEPTH = 64      # a result is a few levels deep; anything nested past this is not relayed to a member
+
+
+def _rejected_candidates(envelope: Any) -> Optional[list]:
+    inner = envelope.get("result") if isinstance(envelope, dict) else None
+    output = inner.get("output") if isinstance(inner, dict) else None
+    found = output.get(_REJECTED_KEY) if isinstance(output, dict) else None
+    return found if isinstance(found, list) else None
+
+
+def _without_rejected(value: Any, depth: int = 0) -> tuple:
+    """(value with every `rejected_candidates` removed, whether anything was removed). The original object is
+    returned untouched when there is nothing to remove. A mapping that held the field gains
+    `rejected_candidates_count` when the field was a list or a mapping."""
+    if not isinstance(value, (dict, list)):
+        return value, False
+    if depth >= _REDACT_MAX_DEPTH:
+        return None, True
+    changed = False
+    if isinstance(value, list):
+        out_list = []
+        for item in value:
+            clean, hit = _without_rejected(item, depth + 1)
+            changed = changed or hit
+            out_list.append(clean)
+        return (out_list, True) if changed else (value, False)
+    out: dict = {}
+    for key, item in value.items():
+        if key == _REJECTED_KEY:
+            changed = True
+            continue
+        clean, hit = _without_rejected(item, depth + 1)
+        changed = changed or hit
+        out[key] = clean
+    if not changed:
+        return value, False
+    held = value.get(_REJECTED_KEY)
+    if isinstance(held, (list, dict)):
+        out["rejected_candidates_count"] = len(held)
+    return out, True
+
+
+def _public(data: Any, user: dict) -> Any:
+    """Orchestrator result data as this user may have it: whole for the admin, without the discarded
+    candidates for anyone else. Applied at every exit; see the note above."""
+    if user.get("role") == ADMIN_ROLE:
+        return data
+    return _without_rejected(data)[0]
+
+
+def _public_result(envelope: Any, user: dict) -> Any:
+    """The orchestrator's result as this user may have it."""
+    return _public(envelope, user)
+
+
+def _public_message(message: dict, user: dict) -> dict:
+    meta = message.get("meta")
+    if not isinstance(meta, (dict, list)):
+        return message
+    clean = _public(meta, user)
+    return message if clean is meta else {**message, "meta": clean}
+
+
+@app.get("/api/admin/review/rejected-candidates")
+def admin_rejected_candidates(job_id: Optional[str] = None, message_id: Optional[str] = None,
+                              admin: dict = Depends(require_admin)) -> dict:
+    """The candidates a plan review discarded, for one job or one result message, whoever ran it. Read-only.
+    They were not confirmed and are not findings."""
+    if bool(job_id) == bool(message_id):
+        raise HTTPException(400, "Name one job_id or one message_id.")
+    # A stored record that cannot be read (damaged metadata, or a shape this code does not know) is answered
+    # plainly, never with a server error, and is not audited as read.
+    unreadable = HTTPException(422, "The saved result for that job or message could not be read.")
+    try:
+        message = store.job_result_message(job_id) if job_id else store.get_message(message_id)
+    except (ValueError, TypeError, AttributeError, KeyError):
+        raise unreadable from None
+    if not message or message.get("role") != "assistant":
+        raise HTTPException(400, "no saved result for that job or message")
+    meta = message.get("meta")
+    if not isinstance(meta, dict):
+        raise unreadable
+    output: Any = meta
+    for key in ("raw", "result", "output"):     # a level that is absent is an empty result; a wrong type is damage
+        output = output.get(key)
+        if output is None:
+            output = {}
+        if not isinstance(output, dict):
+            raise unreadable
+    held = output.get(_REJECTED_KEY)
+    if held is not None and not (isinstance(held, list) and all(isinstance(c, dict) for c in held)):
+        raise unreadable
+    rejected = held or []
+    store.record_audit(admin["username"], "admin.review_diagnostics", target=str(meta.get("job_id") or message["id"]),
+                       detail=f"{len(rejected)} rejected candidate(s) read")
+    return {"job_id": meta.get("job_id"), "message_id": message["id"], "conversation_id": message["conversation_id"],
+            "owner": store._account_name(store.message_owner(message["id"]) or ""),
+            "vision": output.get("vision") if isinstance(output.get("vision"), dict) else {},
+            "count": len(rejected), "rejected_candidates": rejected}
+
+
 @app.post("/api/jobs")
 def submit_job(body: JobBody, user: dict = Depends(current_user)) -> dict:
     mode = live_modes.by_id(body.mode)
@@ -1207,12 +1403,20 @@ def submit_job(body: JobBody, user: dict = Depends(current_user)) -> dict:
     if not instruction:
         raise HTTPException(400, "empty instruction")
 
+    # A job's capability is its mode. Declaring it is what records it on a new conversation.
+    declared = _declared_capability(body.capability)
+    if declared and declared != mode["id"]:
+        raise HTTPException(400, "capability must be the same as mode")
+
     # conversation: reuse or create (title from the first instruction)
     cid = body.conversation_id
-    if cid and not store.get_conversation(user["id"], cid):
-        raise HTTPException(404, "conversation not found")
+    if cid:
+        conversation = store.get_conversation(user["id"], cid)
+        if not conversation:
+            raise HTTPException(404, "conversation not found")
+        _refuse_other_capability(conversation, mode["id"])   # before anything is written or submitted
     if not cid:
-        cid = store.create_conversation(user["id"], title=instruction, mode=mode["id"])
+        cid = store.create_conversation(user["id"], title=instruction, mode=mode["id"], capability=declared)
 
     files = [f for f in (body.files or []) if f]
     meta = {"mode": mode["id"]}
@@ -1298,8 +1502,26 @@ def job_annotated(job_id: str, user: dict = Depends(current_user)) -> Response:
         raise HTTPException(e.status, e.detail) from None
     if data is None:
         raise HTTPException(404, "This annotated plan is no longer available.")
-    return Response(data, media_type="application/pdf", headers={
-        "Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="plan-review-{job_id[:8]}.pdf"'})
+    kind = _export_kind(job_id)
+    headers = {"Cache-Control": "no-store",
+               "Content-Disposition": f'attachment; filename="{_EXPORT_NAMES.get(kind, "plan-review")}-{job_id[:8]}.pdf"'}
+    if kind:
+        headers["X-ALIS-Export-Kind"] = kind
+    return Response(data, media_type="application/pdf", headers=headers)
+
+
+# What the review's file is, in its name. A review that marked nothing writes a report, not an annotated plan.
+# A result that doesn't say (every one made before `export_kind`) keeps the name it always had.
+_EXPORT_NAMES = {"annotated_plan": "plan-review", "report_only": "plan-review-report",
+                 "report_with_clean_copy": "plan-review-report-and-plan"}
+
+
+def _export_kind(job_id: str) -> Optional[str]:
+    message = store.job_result_message(job_id)
+    output = (((message or {}).get("meta") or {}).get("raw") or {}).get("result") if message else None
+    output = output.get("output") if isinstance(output, dict) else None
+    kind = output.get("export_kind") if isinstance(output, dict) else None
+    return kind if kind in _EXPORT_NAMES else None
 
 
 def _call_orchestrator(run, unavailable: str = "The orchestrator is unavailable."):
@@ -1319,7 +1541,7 @@ def job_status(job_id: str, user: dict = Depends(current_user)) -> dict:
     """Ownership first. An orchestrator outage is 502, never an uncaught ConnectionError
     and never a fabricated completed payload. Same relay boundary as cancel/result."""
     _own_job(job_id, user)
-    return _call_orchestrator(lambda: gateway.status(job_id))
+    return _public_result(_call_orchestrator(lambda: gateway.status(job_id)), user)
 
 
 def _derive_content(result_obj: dict) -> str:
@@ -1337,8 +1559,10 @@ def _derive_content(result_obj: dict) -> str:
                 return output[k]
     if isinstance(output, str):
         return output
+    # Last resort: the output itself, as text. This text is saved as the conversation message, which search
+    # and the review queue also show, so it is made from the redacted view for everyone (see `_public`).
     import json as _json
-    return _json.dumps(output, indent=2) if output is not None else "(no output)"
+    return _json.dumps(_without_rejected(output)[0], indent=2) if output is not None else "(no output)"
 
 
 @app.post("/api/jobs/{job_id}/cancel")
@@ -1347,7 +1571,7 @@ def cancel_job(job_id: str, user: dict = Depends(current_user)) -> dict:
     A missing cancel method is 404, matching an older orchestrator that has no such route."""
     _own_job(job_id, user)
     try:
-        return gateway.cancel(job_id)
+        return _public(gateway.cancel(job_id), user)
     except RuntimeError:
         raise HTTPException(404, "job not found")
     except Exception as e:  # noqa: BLE001 — preserve the same safe relay boundary as status/result
@@ -1432,8 +1656,9 @@ def job_result(job_id: str, user: dict = Depends(current_user)) -> dict:
             meta["image_job"] = job_id
         if isinstance(inner.get("output"), dict) and inner["output"].get("annotated_file"):
             meta["review_job"] = job_id
-        store.save_job_result_once(job_id, job["conversation_id"], content, meta)
-    return res
+        # The message text has a ceiling (reports.MAX_MESSAGE_CHARS); `meta.raw` is the full result, always.
+        store.save_job_result_once(job_id, job["conversation_id"], bounded_text(str(content)), meta)
+    return _public_result(res, user)
 
 
 # ── routes: which model answers ──────────────────────────────────────────────
@@ -1686,6 +1911,14 @@ def my_connector_test(connector_id: str, user: dict = Depends(current_user)) -> 
 
 
 # ── external AI providers (user-owned keys; every request leaves the building) ─────────────────────
+AI_PROVIDER_DISCLOSURE = ("These are external services. Selecting one routes that request's content "
+                          "outside the building; local inference stays the default.")
+AI_PROVIDER_KINDS = {
+    "openai_compatible": ("OpenAI-compatible API", "A user's own API key against an OpenAI-compatible base URL. "
+                          "Consumer chat subscriptions and browser session tokens are not supported."),
+}
+
+
 def _ai_providers(user_id: str) -> list:
     v = store.get_settings(user_id).get("ai_providers")
     return v if isinstance(v, list) else []
@@ -1709,8 +1942,7 @@ def my_ai_providers(user: dict = Depends(current_user)) -> dict:
     whether the deployment allows external providers; stored ones are listed either way so they can be
     removed."""
     return {"enabled": ai_providers.enabled(), "providers": _ai_providers(user["id"]),
-            "disclosure": "These are external services. Selecting one routes that request's content "
-                          "outside the building; local ALIS inference stays the default."}
+            "disclosure": AI_PROVIDER_DISCLOSURE}
 
 
 @app.post("/api/me/ai-providers", status_code=201)
@@ -1764,7 +1996,7 @@ class AIChatBody(BaseModel):
 def my_ai_provider_chat(provider_id: str, body: AIChatBody, user: dict = Depends(current_user)) -> dict:
     """Route one message to the user's external provider. External transfer is opt-in per request
     (consent), server-side selected by id, bounded, and audited WITHOUT the content or the key. Local
-    ALIS inference stays the default; this endpoint is only reached by an explicit external selection."""
+    inference stays the default; this endpoint is only reached by an explicit external selection."""
     _require_ai_providers()
     meta = next((x for x in _ai_providers(user["id"]) if x.get("id") == provider_id), None)
     if not meta:
@@ -1797,6 +2029,29 @@ def my_ai_provider_delete(provider_id: str, user: dict = Depends(current_user)) 
     store.delete_secret(user["id"], f"aiprovider:{provider_id}")  # revocation: the key is gone
     store.record_audit(user["username"], "ai_provider.removed", target=provider_id)
     return {"deleted": provider_id}
+
+
+@app.get("/api/admin/ai-providers")
+def admin_ai_providers(admin: dict = Depends(require_admin)) -> dict:
+    """What the deployment allows for external AI providers, for the admin to read. Read-only by design: the
+    switch is the service's own configuration, so there is nothing here to change it with. This reads the
+    process environment and local counts. It resolves no name, opens no connection and contacts no provider."""
+    private_hosts = sorted({h.strip().lower() for h in os.getenv("ALIS_AI_PROVIDER_PRIVATE_HOSTS", "").split(",") if h.strip()})
+    return {
+        "enabled": ai_providers.enabled(),
+        "default_inference": "local",
+        "managed_by": "server_configuration",
+        "runtime_toggle": False,
+        "restart_required": True,
+        "setting": {"name": "ALIS_AI_PROVIDERS_ENABLED", "on_value": "1",
+                    "present": os.getenv("ALIS_AI_PROVIDERS_ENABLED") is not None,
+                    "service": "the UI API service"},
+        "kinds": [{"id": k, "label": AI_PROVIDER_KINDS.get(k, (k, ""))[0], "description": AI_PROVIDER_KINDS.get(k, (k, ""))[1]}
+                  for k in ai_providers.SUPPORTED_KINDS],
+        "private_hosts": private_hosts,
+        "disclosure": AI_PROVIDER_DISCLOSURE,
+        "usage": store.ai_provider_usage(),
+    }
 
 
 # ── routes: review / sign-off (user|admin; the organization's flagged queue) ─────

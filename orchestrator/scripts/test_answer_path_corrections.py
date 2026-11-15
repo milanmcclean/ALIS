@@ -161,7 +161,12 @@ print("\n== deterministic budget ranking is unchanged and shows its division equ
 from app.evidence.integrate import deterministic_augment, ranking_intent  # noqa: E402
 
 FLAGS = {"evidence_tables_enabled": True, "evidence_contract_enabled": True}
-check("ranking question is NOT treated as enumeration", document_coverage_intent(H.RANK_QUERY) is None)
+# A ranking is still not an enumeration, but it is its own coverage intent
+# ("calculation"), so the table engine is given the WHOLE uploaded document instead of a top-k slice - whether the
+# budget page is found, and whether its table is complete, must not depend on relevance scoring.
+check("ranking question is NOT treated as enumeration", document_coverage_intent(H.RANK_QUERY) != "enumeration")
+check("ranking question is given the whole uploaded document (coverage intent 'calculation')",
+      document_coverage_intent(H.RANK_QUERY) == "calculation")
 check("ranking question still detected by the deterministic engine", ranking_intent(H.RANK_QUERY) is not None)
 
 # A page-5 budget table as a ROM's text layer extracts it: no currency symbols on the rows, Low and High on their
@@ -261,16 +266,25 @@ if (sum(Decimal(h.replace(",", "")) for h in _HIGHS) != STATED_HIGH_TOTAL or EXP
         or tuple(sorted(_HIGHS, key=lambda h: -Decimal(h.replace(",", "")))[:3]) != EXPECTED_TOP3):
     raise SystemExit("FAIL: the page-5 fixture arithmetic is inconsistent")
 
-prov = SimpleNamespace(source_scope="session", source_page=5)
+# source_chunk=0: a real session passage always carries its chunk position, and the engine only calls a table
+# complete when every chunk of its page is in hand.
+prov = SimpleNamespace(source_scope="session", source_page=5, source_chunk=0, source_filename="Kestrelmoor ROM.pdf",
+                       source_relpath="Kestrelmoor ROM.pdf",
+                       note="uploaded-document: Kestrelmoor ROM.pdf p.5 sheet p5")
 p5 = SimpleNamespace(value=SimpleNamespace(value=PAGE5_TABLE, provenance=prov), provenance=prov, score=1.0)
 rank_q = "Rank the top 3 high-end budget categories by cost with each category's percentage of the high-end total."
 aug = deterministic_augment(FLAGS, rank_q, [p5])
-ok_vals = aug is not None and not aug.refused and all(v in aug.block for v in EXPECTED_TOP3)
+# The engine no longer builds an instruction block for the model (that block was the text that leaked into
+# answers). Its result is `aug.answer`: the user-visible text the program renders from the computed values.
+ok_vals = aug is not None and not aug.refused and all(v in aug.answer for v in EXPECTED_TOP3)
 check("engine computes the correct top-3 from the page-5 table", ok_vals,
-      (aug.reason if aug and aug.refused else (aug.block[:80] if aug else "None")))
-check("block shows the explicit division equations (÷ and =)",
-      aug is not None and not aug.refused and "÷" in aug.block and f"= {EXPECTED_SHARE}%" in aug.block,
-      (aug.block if aug else ""))
+      (aug.reason if aug and aug.refused else (aug.answer[:80] if aug else "None")))
+check("the rendered answer shows the explicit division equations (÷ and =)",
+      aug is not None and not aug.refused and "÷" in aug.answer and f"= {EXPECTED_SHARE}%" in aug.answer,
+      (aug.answer if aug else ""))
+check("the engine's result carries no instruction text for the model",
+      aug is not None and not hasattr(aug, "block") and "EXACTLY" not in aug.answer
+      and "do not recompute" not in aug.answer and "EXACTLY" not in (aug.fact or ""))
 
 failed = RESULTS.count(False)
 print(f"\n{'FAIL' if failed else 'PASS'}: test_answer_path_corrections ({failed} failed)")

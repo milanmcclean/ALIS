@@ -192,6 +192,8 @@ MEMBER_ROLE = "member"
 ACCOUNT_REQUEST_TTL = 14 * 24 * 3600
 ACCOUNT_REQUEST_KINDS = ("display_name", "email", "password_recovery")
 ACCOUNT_REQUEST_STATES = ("pending", "approved", "rejected", "expired")
+# How a listing treats archived requests: leave them out, show only them, or show everything.
+ACCOUNT_REQUEST_ARCHIVE_VIEWS = ("exclude", "only", "include")
 
 
 class RegistrationError(Exception):
@@ -395,6 +397,26 @@ class Store:
             admin_note TEXT NOT NULL DEFAULT '', resolved_by TEXT NOT NULL DEFAULT '',
             created_at REAL NOT NULL, resolved_at REAL, expires_at REAL NOT NULL)""")
         self.db.execute("CREATE INDEX IF NOT EXISTS account_requests_user ON account_requests(user_id, state)")
+        # Account-request archive. Additive: `archived_at` NULL means "in the working queue". Archiving never
+        # touches `state`, so an archived request can't read as pending again. `previous` is the value an
+        # approval replaced (empty on rows resolved before this column existed; never back-filled). Older
+        # code names its columns on INSERT and ignores these, so a rollback opens this database unchanged.
+        acols = {r["name"] for r in self.db.execute("PRAGMA table_info(account_requests)")}
+        if "archived_at" not in acols:
+            self.db.execute("ALTER TABLE account_requests ADD COLUMN archived_at REAL")
+        if "archived_by" not in acols:
+            self.db.execute("ALTER TABLE account_requests ADD COLUMN archived_by TEXT NOT NULL DEFAULT ''")
+        if "previous" not in acols:
+            self.db.execute("ALTER TABLE account_requests ADD COLUMN previous TEXT NOT NULL DEFAULT ''")
+        # The capability a conversation was opened under, when the client declared one. NULL on every row
+        # made before this column, and on any made by a client that doesn't declare it: those are never
+        # checked, so they keep working exactly as before. Additive and ignored by older code.
+        ccols = {r["name"] for r in self.db.execute("PRAGMA table_info(conversations)")}
+        if "capability" not in ccols:
+            self.db.execute("ALTER TABLE conversations ADD COLUMN capability TEXT")
+        rcols = {r["name"] for r in self.db.execute("PRAGMA table_info(resumable_uploads)")}
+        if "capability" not in rcols:
+            self.db.execute("ALTER TABLE resumable_uploads ADD COLUMN capability TEXT")
 
     def _migrate_connector_configs(self) -> None:
         """Encrypt old connector JSON without returning legacy credentials to a browser.
@@ -720,7 +742,21 @@ class Store:
             out["username"] = owner["username"] if owner else ""
             out["display_name"] = owner["display_name"] if owner else ""
             out["email"] = owner["email"] if owner else ""
+            # The archive is the admin's working-queue flag, so only the admin's view carries it.
+            out["previous"] = row["previous"] or ""
+            out["resolved_by_name"] = self._account_name(row["resolved_by"])
+            out["archived"] = row["archived_at"] is not None
+            out["archived_at"] = row["archived_at"]
+            out["archived_by"] = row["archived_by"] or ""
+            out["archived_by_name"] = self._account_name(row["archived_by"])
         return out
+
+    def _account_name(self, user_id: str) -> str:
+        """The username behind a stored user id, or the id itself if that account is gone."""
+        if not user_id:
+            return ""
+        row = self.user_for_id(user_id)
+        return row["username"] if row else user_id
 
     def get_account_request(self, request_id: str, *, for_admin: bool = False) -> Optional[dict]:
         self.expire_stale_account_requests()
@@ -728,22 +764,108 @@ class Store:
         return self._public_account_request(row, for_admin=for_admin) if row else None
 
     def list_account_requests(self, user_id: Optional[str] = None, state: Optional[str] = None,
-                              *, for_admin: bool = False) -> list[dict]:
+                              *, for_admin: bool = False, archived: str = "include",
+                              kind: Optional[str] = None, who: Optional[str] = None,
+                              start: Optional[float] = None, end: Optional[float] = None,
+                              limit: Optional[int] = None) -> list[dict]:
+        """Requests, newest first. `archived` says whether archived ones are left out, shown alone, or included
+        (the default here, so a member's own list and every earlier caller see what they always did). `who`
+        matches the requester's username, email or name, or the requested value; `start`/`end` bound when the
+        request was made."""
         self.expire_stale_account_requests()
         clauses, args = [], []
         if user_id:
-            clauses.append("user_id = ?")
+            clauses.append("r.user_id = ?")
             args.append(user_id)
         if state:
             if state not in ACCOUNT_REQUEST_STATES:
                 raise UserError("Unknown request state.")
-            clauses.append("state = ?")
+            clauses.append("r.state = ?")
             args.append(state)
+        if archived not in ACCOUNT_REQUEST_ARCHIVE_VIEWS:
+            raise UserError("Unknown archive view.")
+        if archived == "exclude":
+            clauses.append("r.archived_at IS NULL")
+        elif archived == "only":
+            clauses.append("r.archived_at IS NOT NULL")
+        if kind:
+            if kind not in ACCOUNT_REQUEST_KINDS:
+                raise UserError("Unknown request type.")
+            clauses.append("r.kind = ?")
+            args.append(kind)
+        needle = (who or "").strip().lower()
+        if needle:
+            # instr, not LIKE: what the admin typed is matched literally, with no wildcard characters.
+            clauses.append("(instr(lower(COALESCE(u.username, '')), ?) > 0 OR instr(lower(COALESCE(u.email, '')), ?) > 0 "
+                           "OR instr(lower(COALESCE(u.display_name, '')), ?) > 0 OR instr(lower(r.proposed), ?) > 0)")
+            args += [needle] * 4
+        if start is not None:
+            clauses.append("r.created_at >= ?")
+            args.append(float(start))
+        if end is not None:
+            clauses.append("r.created_at <= ?")
+            args.append(float(end))
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        tail = ""
+        if limit is not None:
+            tail = " LIMIT ?"
+            args.append(max(1, min(int(limit), 1000)))
         rows = self.db.execute(
-            f"SELECT * FROM account_requests {where} ORDER BY created_at DESC", args
+            f"SELECT r.* FROM account_requests r LEFT JOIN users u ON u.id = r.user_id {where} "
+            f"ORDER BY r.created_at DESC{tail}", args
         ).fetchall()
         return [self._public_account_request(r, for_admin=for_admin) for r in rows]
+
+    def account_request_counts(self) -> dict:
+        """How many requests sit in each view of the admin's queue. A state counts only what isn't archived."""
+        self.expire_stale_account_requests()
+        counts = {s: 0 for s in ACCOUNT_REQUEST_STATES}
+        for r in self.db.execute("SELECT state, COUNT(*) AS n FROM account_requests WHERE archived_at IS NULL GROUP BY state"):
+            if r["state"] in counts:
+                counts[r["state"]] = r["n"]
+        counts["archived"] = self.db.execute(
+            "SELECT COUNT(*) AS n FROM account_requests WHERE archived_at IS NOT NULL").fetchone()["n"]
+        return counts
+
+    def _set_account_request_archived(self, request_id: str, archive: bool, admin_id: str, actor: str) -> dict:
+        """Move a completed request out of the working queue, or back into it. Only the archive flag changes:
+        the request's state, values, notes and dates are left exactly as they were, and nothing is deleted. A
+        pending request can't be archived, and neither direction can make a request pending. The audit entry is
+        written in the same transaction, so there is no archive or restore without its record."""
+        self.expire_stale_account_requests()
+        now = _now()
+        with self.db.transaction():
+            row = self.db.execute("SELECT * FROM account_requests WHERE id = ?", (request_id,)).fetchone()
+            if not row:
+                raise UserError("no such request")
+            if archive:
+                if row["state"] == "pending":
+                    raise UserError("A pending request can't be archived. Approve or reject it first.")
+                if row["archived_at"] is not None:
+                    raise UserError("This request is already archived.")
+                self.db.execute(
+                    "UPDATE account_requests SET archived_at = ?, archived_by = ? "
+                    "WHERE id = ? AND state != 'pending' AND archived_at IS NULL", (now, admin_id, request_id))
+            else:
+                if row["archived_at"] is None:
+                    raise UserError("This request isn't archived.")
+                self.db.execute(
+                    "UPDATE account_requests SET archived_at = NULL, archived_by = '' WHERE id = ?", (request_id,))
+            owner = self.user_for_id(row["user_id"])
+            self.db.execute(
+                "INSERT INTO audit (id, ts, actor, action, target, detail, level) VALUES (?,?,?,?,?,?,?)",
+                (_uid("aud"), now, actor or "system",
+                 "admin.account_request.archived" if archive else "admin.account_request.unarchived",
+                 owner["username"] if owner else row["user_id"],
+                 f"{row['kind']}; {row['state']}; request {request_id}", "info"),
+            )
+        return self.get_account_request(request_id, for_admin=True) or {}
+
+    def archive_account_request(self, request_id: str, admin_id: str, actor: str) -> dict:
+        return self._set_account_request_archived(request_id, True, admin_id, actor)
+
+    def unarchive_account_request(self, request_id: str, admin_id: str, actor: str) -> dict:
+        return self._set_account_request_archived(request_id, False, admin_id, actor)
 
     def create_account_request(self, user_id: str, kind: str, proposed: str = "",
                                requester_note: str = "") -> dict:
@@ -814,17 +936,21 @@ class Store:
         if state not in ("approved", "rejected"):
             raise UserError("A request is approved or rejected.")
         note = (admin_note or "").strip()[:500]
+        previous = ""   # what an approval replaced, kept so the request still reads in full later
         if state == "approved":
             owner = self.user_for_id(row["user_id"])
             ident = owner["username"] if owner else ""
             if row["kind"] == "display_name" and ident:
+                previous = owner["display_name"] or ""
                 self.update_user(ident, display_name=row["proposed"])
             elif row["kind"] == "email" and ident:
+                previous = owner["email"] or ""
                 self.update_user(ident, email=row["proposed"])
         now = _now()
         self.db.execute(
-            "UPDATE account_requests SET state = ?, admin_note = ?, resolved_by = ?, resolved_at = ? WHERE id = ?",
-            (state, note, resolver_id, now, request_id),
+            "UPDATE account_requests SET state = ?, admin_note = ?, resolved_by = ?, resolved_at = ?, previous = ? "
+            "WHERE id = ?",
+            (state, note, resolver_id, now, previous, request_id),
         )
         self.db.commit()
         return self.get_account_request(request_id, for_admin=True) or {}
@@ -1076,6 +1202,24 @@ class Store:
                         "value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at", (key, json.dumps(value), by, _now()))
         self.db.commit()
 
+    def ai_provider_usage(self) -> dict:
+        """For the admin: how many external providers each user has stored, and how many keys the vault holds
+        for them. Counts only. No name, address or key leaves this method, and nothing here is contacted."""
+        users, total = [], 0
+        for r in self.db.execute(
+                "SELECT u.username, s.value FROM user_settings s JOIN users u ON u.id = s.user_id "
+                "WHERE s.key = 'ai_providers' ORDER BY lower(u.username)"):
+            try:
+                stored = json.loads(r["value"])
+            except (TypeError, ValueError):
+                stored = []
+            n = len(stored) if isinstance(stored, list) else 0
+            if n:
+                users.append({"username": r["username"], "providers": n})
+                total += n
+        keys = self.db.execute("SELECT COUNT(*) AS n FROM user_secrets WHERE name LIKE 'aiprovider:%'").fetchone()["n"]
+        return {"users": users, "providers": total, "stored_keys": keys}
+
     # --- what's a user's own: settings, secrets, connectors. Every call names the user. ---
     def get_settings(self, user_id: str) -> dict:
         return {r["key"]: json.loads(r["value"]) for r in self.db.execute("SELECT key, value FROM user_settings WHERE user_id = ?", (user_id,))}
@@ -1212,12 +1356,15 @@ class Store:
     def new_conversation_id() -> str:
         return _uid("conv")
 
-    def create_conversation(self, user_id: str, title: str, mode: str, cid: Optional[str] = None) -> str:
+    def create_conversation(self, user_id: str, title: str, mode: str, cid: Optional[str] = None,
+                            capability: Optional[str] = None) -> str:
+        """`capability` is recorded only when the client declared the capability it opened this conversation
+        under. It is written here, once, and no method changes it afterwards."""
         cid = cid or self.new_conversation_id()
         now = _now()
         self.db.execute(
-            "INSERT INTO conversations (id, user_id, title, mode, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-            (cid, user_id, title[:80] or "Untitled", mode, now, now),
+            "INSERT INTO conversations (id, user_id, title, mode, capability, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+            (cid, user_id, title[:80] or "Untitled", mode, capability or None, now, now),
         )
         self.db.commit()
         return cid
@@ -1440,10 +1587,11 @@ class Store:
         return self.db.execute("SELECT 1 FROM uploads WHERE upload_id = ?", (upload_id,)).fetchone() is not None
 
     def record_resumable(self, upload_id: str, conversation_id: str, user_id: str, filename: str, size: int,
-                         conversation_new: bool) -> None:
+                         conversation_new: bool, capability: Optional[str] = None) -> None:
         self.db.execute(
-            "INSERT INTO resumable_uploads (upload_id, conversation_id, user_id, filename, size, conversation_new, created_at) "
-            "VALUES (?,?,?,?,?,?,?)", (upload_id, conversation_id, user_id, filename, size, int(conversation_new), _now()))
+            "INSERT INTO resumable_uploads (upload_id, conversation_id, user_id, filename, size, conversation_new, "
+            "capability, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (upload_id, conversation_id, user_id, filename, size, int(conversation_new), capability or None, _now()))
         self.db.commit()
 
     def get_resumable(self, user_id: str, upload_id: str) -> Optional[dict]:
@@ -1472,6 +1620,23 @@ class Store:
     def get_job(self, job_id: str) -> Optional[dict]:
         r = self.db.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
         return dict(r) if r else None
+
+    def job_result_message(self, job_id: str) -> Optional[dict]:
+        """The saved assistant message a job produced, with its metadata, or None if it has none yet."""
+        job = self.get_job(job_id)
+        if not job:
+            return None
+        for r in self.db.execute(
+                "SELECT * FROM messages WHERE conversation_id = ? AND role = 'assistant' ORDER BY created_at DESC",
+                (job["conversation_id"],)):
+            meta = json.loads(r["meta"] or "{}")
+            if meta.get("job_id") == job_id:
+                return {**dict(r), "meta": meta}
+        return None
+
+    def get_message(self, message_id: str) -> Optional[dict]:
+        r = self.db.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
+        return {**dict(r), "meta": json.loads(r["meta"] or "{}")} if r else None
 
     def mark_job_saved(self, job_id: str) -> None:
         self.db.execute("UPDATE jobs SET saved = 1 WHERE job_id = ?", (job_id,))

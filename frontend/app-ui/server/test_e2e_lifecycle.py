@@ -86,6 +86,8 @@ def main() -> None:
         cfg = yaml.safe_load((ORCH / "config" / "config.local.yaml").read_text())
         cfg.update({
             "queue_backend": "memory",
+            # No model is served here. The startup gate would hold every job waiting on one.
+            "startup_ready_timeout_s": 0,
             "vector_store_backend": "stub",
             "model_endpoint": "http://127.0.0.1:9/v1",
             "vision_model_endpoint": "http://127.0.0.1:9/v1",
