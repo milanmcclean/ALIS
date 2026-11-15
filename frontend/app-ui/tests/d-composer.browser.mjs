@@ -16,6 +16,11 @@ const PARAGRAPH = 'Please compare the coordination notes on the reflected ceilin
   + 'schedule and list every device that appears on one but not the other, including the sheet reference, '
   + 'the room name, the device type and the mounting height, and say where the two documents disagree '
   + 'about quantity so that I can raise each one with the consultant before the next coordination meeting.'
+// The resize check needs a draft that stays below the height cap after the window narrows, whatever the
+// platform's fonts (a wider fallback font wraps PARAGRAPH onto the cap at 640px). The cap itself is checked
+// by the long-paste and maximum-height checks.
+const RESIZE_TEXT = 'Please compare the coordination notes on the reflected ceiling plan against the low-voltage '
+  + 'schedule and list every device that appears on one but not the other, with its sheet and room.'
 const LONG = Array.from({ length: 24 }, (_, i) =>
   `Paragraph ${i + 1}: confirm the conduit route, the device count and the mounting height shown for area ${i + 1}.`).join('\n\n')
 
@@ -31,6 +36,7 @@ async function geo(page) {
     return {
       value: ta.value, h: r(ta).h, clientH: ta.clientHeight, scrollH: ta.scrollHeight, scrollTop: ta.scrollTop,
       maxScroll: ta.scrollHeight - ta.clientHeight, lineH: parseFloat(cs.lineHeight), overflowY: cs.overflowY,
+      cap: parseFloat(cs.maxHeight),
       ta: r(ta), plus: r(plus), send: r(send), frame: r(frame), vw: innerWidth, vh: innerHeight,
       pageOverflowX: document.scrollingElement.scrollWidth - innerWidth,
       sendDisabled: send.disabled, focused: document.activeElement === ta,
@@ -172,16 +178,17 @@ try {
     controlsOk(g, base)
   }, page)
 
-  await rec.check('resize', 'window resize: re-fits to the new wrapping in both directions', async () => {
+  await rec.check('resize', 'window resize: re-fits to the new wrapping in both directions', async () => { try {
     await page.getByTestId('nav-new-conversation').click()
     await ta(page).click()
-    await page.keyboard.type(PARAGRAPH)
+    await page.keyboard.type(RESIZE_TEXT)
     const wide = await geo(page)
     await page.setViewportSize({ width: 640, height: 768 })
     await page.waitForTimeout(500)
     const small = await geo(page)
     await rec.shot(page, '07-resized-narrower')
     must(small.ta.w < wide.ta.w - 40, 'the text column did not get narrower')
+    must(small.scrollH < small.cap, `test text reached the ${small.cap}px cap on this platform's fonts; it must stay below it`)
     must(small.maxScroll <= 1 && small.scrollTop === 0, `after narrowing, ${small.maxScroll}px of the paragraph is hidden`)
     must(small.h > wide.h + small.lineH - 2, `height ${small.h}px did not grow for the narrower column (was ${wide.h}px)`)
     controlsOk(small)
@@ -190,9 +197,13 @@ try {
     const back = await geo(page)
     must(Math.abs(back.h - wide.h) <= 1, `height ${back.h}px after widening again, expected ${wide.h}px`)
     return `${wide.h}px -> ${small.h}px -> ${back.h}px`
-  }, page)
+  } finally {
+    // A failure above must not leave the next checks in a narrow window.
+    await page.setViewportSize(DESKTOP)
+    await page.waitForTimeout(500)
+  } }, page)
 
-  await rec.check('draft', 'draft and its height survive the "+" menu, a dialog and a sidebar collapse', async () => {
+  await rec.check('draft', 'draft and its height survive the "+" menu, a dialog and a sidebar collapse', async () => { try {
     const before = await geo(page)
     await page.getByTestId('composer-attach').click()
     await page.getByTestId('composer-menu').waitFor()
@@ -204,15 +215,17 @@ try {
     await page.getByTitle('Collapse sidebar').click()
     await page.waitForTimeout(600)
     const g = await geo(page)
-    must(g.value === PARAGRAPH, 'draft was lost')
+    must(g.value === RESIZE_TEXT, 'draft was lost')
     must(g.maxScroll <= 1, `after the sidebar collapsed, ${g.maxScroll}px of the draft is hidden`)
     must(g.h <= before.h + 1, 'height did not follow the wider column')
     await page.getByTitle('Expand sidebar').first().click()
     await page.waitForTimeout(600)
     const again = await geo(page)
     must(Math.abs(again.h - before.h) <= 1 && again.maxScroll <= 1, 'height did not return after the sidebar expanded')
+  } finally {
+    await page.keyboard.press('Escape')
     await clear(page)
-  }, page)
+  } }, page)
 
   await rec.check('keyboard', 'Enter on an empty draft sends nothing; Tab reaches Send', async () => {
     const n = await heard(page)
