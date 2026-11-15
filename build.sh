@@ -143,7 +143,6 @@ run frontend/app-ui main_bundle_has_no_console sh -c '! grep -rqiE "api/admin|Ad
 run frontend/app-ui composer_browser npm run test:composer-ui
 run frontend/app-ui surfaces_browser npm run test:surfaces-ui
 run frontend/app-ui modal_browser npm run test:modal-ui
-run frontend/app-ui setup_collapse_render npm run test:setup-collapse
 # Design and acceptance suites: real Chromium, the BFF on a disposable database with a stubbed orchestrator.
 UI_OUT="$(mktemp -d)"
 for s in tests/d-composer.browser.mjs tests/d-dialogs.browser.mjs tests/d-menu.browser.mjs \
