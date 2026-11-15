@@ -36,7 +36,7 @@ Every known limitation of the current source and the installed deployment. The [
 
 - **The background queue runner is off by default; keep it off.** With it on, jobs leave the owned HTTP lifecycle for the runner's at-least-once recovery, and the runner would also run work an earlier release left on the lanes. Stranded-claim recovery on restart isn't closed for the runner.
 - **An interrupted HTTP job needs a person to retry it.** Automatic execution is at most once: a job that may have started is reported as interrupted, about 15 seconds after a crash, and not run again. Retrying one that changes something outside ALIS can repeat that change. With the runner on, recovery is at least once instead: a stall of 15 seconds or more can let a stale and a current generation both run side effects, and only the current generation's result and state persist.
-- **Work queued by an earlier release stays queued.** The HTTP path never runs, reorders or removes it, so what to do with it is a decision for the deployment.
+- **Work queued by an earlier release stays queued.** The HTTP path never runs, reorders or removes it, so what to do with it is a decision for the deployment. On the installed deployment the operations view reports about 238 queued jobs; what they are hasn't been established.
 - **D-1 — long stall during upload ingest.** An upload whose run ends without a final state, as after an interruption of 15 seconds or more, is now requeued and read again; sheet writes are idempotent. This is tested by simulation and hasn't yet been re-run against a real stall.
 - **An upload that keeps ending unfinished is quarantined** after a capped number of attempts and reported as failed; it isn't tried again automatically.
 - **A failed job leaves `/health` degraded after its dependencies recover,** until a policy for that is decided. While a dependency stalls, `/health` answers within about 2.5 seconds and names the stage that stalled.
@@ -64,6 +64,8 @@ Every known limitation of the current source and the installed deployment. The [
 
 ## Since the 2026-11-14 release
 
+- **Checklist drafting has no message composer,** and a deployment's own checklist is fixed in place: it can't be selected, cleared or dismissed.
+- **Plan Review's report when nothing was found** is a valid PDF, but of limited use to an architect.
 - **No route returns an uploaded file.** The attachment line shows what was read; the original document isn't downloadable.
 - **A capability doesn't carry material to another.** Choosing another capability opens a fresh workspace, so its documents are uploaded again there.
 - **Conversations started before the release have no capability recorded,** and a browser tab still showing the previous UI can get a 409 when it posts another capability into a conversation the new UI started. Reloading fixes it.

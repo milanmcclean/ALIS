@@ -9,9 +9,9 @@ the repository.
 |---|---|---|
 | Installed | Yes: release `156b30b`, then changes from these sources applied in place on 2026-11-11 and 2026-11-12, and the release of 2026-11-14 ([below](#production-installation)) | Yes: the `156b30b` package, then the back end, Admin Console and UI from these sources, updated last on 2026-11-14 ([below](#production-installation)) |
 | Health verified | Yes, at each installation, last on 2026-11-14 | Yes, at each installation, last on 2026-11-14 |
-| Automated tests | `./build.sh --qualify` runs in CI. On macOS every suite passes except two checks of the dialog suite, which fail on a defect installed since 2026-11-12 ([known defects](docs/LIMITATIONS.md#known-defects)). CI's Linux runner fails two more: three checks of the composer design suite (a 1px clip after the window narrows, a click that doesn't land, and the check after it), whose cause isn't established, and the aggregate time budget of the field-pattern suite, which exceeds 20 seconds there while every hostile input still finishes in under 20 ms | The same run |
+| Automated tests | `./build.sh --qualify` runs in CI on Linux, and locally on macOS. Every suite passes except two checks of the dialog suite, which fail on a defect installed since 2026-11-12 and stay failing until it is fixed ([known defects](docs/LIMITATIONS.md#known-defects)) | The same run |
 | Hardware and model qualified | **G1–G5 passed** on 2026-11-10, G1 on release `73425a2` and G2–G5 on release `3923f1e`, each once, on synthetic inputs. The lower vLLM memory setting once proposed was measured on 2026-11-11 (G6) and is unsupported; 0.75 stays the only setting that serves | The Windows shell is not qualified |
-| Owner acceptance | **Open** for the release of 2026-11-14. The owner's browser testing confirmed the numerical, Plan Review, conversation-isolation, composer and member-security corrections, and found further product issues still to be resolved | The same |
+| Owner acceptance | **Open** for the release of 2026-11-14: five areas passed in the owner's browser testing and eight are failed or incomplete ([owner acceptance](#owner-acceptance-2026-11-14)) | The same |
 | Production-ready | **Not claimed.** The gates show each model and path works once on the node; the limits in [docs/LIMITATIONS.md](docs/LIMITATIONS.md) still apply | The same |
 | Public-facing ready | **No** | **No** |
 
@@ -252,6 +252,39 @@ history starts fresh, so no commit here is an installed commit.
 
 Not here: the hosts' own documentation, generated serving scripts, deployment markers and rollback copies, a check of
 private engineering branches, and suites that need the deployment's own checklist or check its branding.
+
+**Installed code and repository-only corrections.** Apart from comments, docstrings, the two evaluation fixtures and
+the deployment's branding, the runtime code here is the installed code, with exactly two intentional exceptions that
+exist only in this repository and are not installed:
+
+| File | Correction here | Installed behaviour |
+|---|---|---|
+| `frontend/app-ui/server/mcp_client.py` | An MCP server's output is read in bounded pieces, even without line breaks | Reads a whole line before checking its size. No MCP server is configured, so it never runs |
+| `orchestrator/app/orchestrator/models.py` | An unload whose result can't be read back reports residency as unknown | Reports the model as not resident |
+
+Tests, test data and documentation are not part of either runtime. Since the comparison, only tests and
+documentation have changed here.
+
+## Owner acceptance, 2026-11-14
+
+The owner tested the installed release in a browser after the installation, on real project documents.
+
+**Passed:**
+- Numerical ranking and quantities over a real project's budget.
+- Upload of a real 13-sheet drawing set: every sheet recognised, and Plan Review over it.
+- Capability switching and conversation isolation.
+- The multi-line composer in grounded questions.
+- Account-request controls in the Admin Console, and members' isolation from administrator data.
+
+**Failed or incomplete:**
+- Checklist drafting has no message composer.
+- The organization's checklist is fixed in place: it can't be selected, cleared or dismissed.
+- External AI provider administration is read-only and not operational.
+- Web search is not operational.
+- Plan Review's report when nothing was found is a valid PDF of limited use to an architect.
+- The operations view reports about 238 queued jobs, and what they are hasn't been established.
+- MCP connectors haven't been qualified end to end: no tool has been called through one.
+- Uploaded files can't be downloaded again (a known limitation).
 
 ## Restore drill
 
