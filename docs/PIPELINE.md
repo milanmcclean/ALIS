@@ -63,13 +63,15 @@ A checklist goes further: while any of a session's files is still being read it 
 
 | Flag | Effect |
 |---|---|
-| `deterministic_tables` | For a ranking, top-N or total over an uploaded table, the program parses the table (including two-column Low/High budgets, ranked by the High column) and computes the answer against the stated total, with each division shown; the Executor is told to state that block. It refuses, and the answer goes to review, when coverage is incomplete, the columns are ambiguous, a row is uncertain or a value can't be attributed |
-| `evidence_contract` | Checks, claim by claim, that the answer states the computed figures. A contradiction marks the answer for review |
+| `deterministic_tables` | For a ranking, top-N, total or percentage asked of an uploaded table, the program reads the whole uploaded document, parses the table (including two-column Low/High budgets, ranked by the High column, with the stated total taken from the High column by position) and computes the answer, with each division shown. The model still drafts; the draft is delivered only if it states the computed items in order, each with its own figure, and otherwise the program's own answer is delivered and says the draft wasn't used. It refuses, and the answer goes to review, when the table is incomplete or ambiguous, a row is uncertain or a value can't be attributed; a table with no stated total is computed and flagged. A calculation is made only when the user asks for one, and such a question brings in no curated passages |
+| `evidence_contract` | Checks, claim by claim, that the answer states the computed figures, each item with its own figure. A contradiction marks the answer for review |
 | `lexical_mutation_aware` | Invalidates the in-process BM25 index on any content change in a collection, not only on a change in its point count |
 | `direct_document` | Eligibility and evidence assembly for answering from a whole small document. Nothing routes to it yet |
 | `project_revision` | Project and revision identity, with ambiguity preserved. Nothing enforces it yet, and with no entitlement policy access is unchanged |
 
 `app/evidence/eval/` is a harness for scoring answers against reviewed keys, with a synthetic question set.
+
+Two final checks run on every Executor answer, whatever the flags: an answer that repeats the program's own instruction text is withheld and goes to review, and a money figure or percentage that appears in neither the passages nor the request is called out and goes to review.
 
 ## Rules agents can't opt out of
 

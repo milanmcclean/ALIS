@@ -10,7 +10,7 @@ ALIS is a self-hosted document intelligence platform for architecture and design
   <img src="docs/images/alis_system_light.gif" alt="ALIS architecture, animated. Workstations open the React UI on the front-end PC, whose loopback-only BFF keeps users and history in SQLite and calls the DGX Spark compute node on :8200 with a bearer token. There, the orchestrator runs the agent pipeline over Ollama and vLLM, keeps job state in Redis, reads uploads sheet by sheet into per-chat Qdrant collections with Nemotron-Parse for scanned sheets, and only reads the curated collection. Other machines are blocked at :8200.">
 </picture>
 
-*The animation steps through five flows: a question, an upload, curated ingest, a blocked connection, and administration. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes the same paths in text.*
+*The animation steps through five flows: a question, an upload, curated ingest, a blocked connection, and administration. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes the same paths in text. By default nothing leaves the network; external AI providers and web search are off unless a deployment turns them on ([Security](#security)).*
 
 ![Streaming ingestion in the UI: sheets appear as they are read, on a fictional sample document set](docs/images/ingestion.png)
 
@@ -28,14 +28,14 @@ ALIS is a self-hosted document intelligence platform for architecture and design
 | Title-block and field extraction | Available | Label patterns over text or OCR for sheet number, revision, project fields, areas and callouts, each with provenance; a deployment can add its own patterns | Patterns target one example document class |
 | DXF reading | Available | Units, extents, layers, positioned text, dimensions, block attributes, closed-polyline areas and line totals by layer | Doesn't interpret geometry, expand blocks or follow external references |
 | DWG reading | Planned | DWG uploads are accepted, stored and reported as unread | A DWG-to-DXF converter step; none is installed |
-| Plan review | Available | Rules over each sheet's notes plus a vision read whose findings are kept only when located and confirmed on a second look; an annotated PDF and a written list, always marked for review | Doesn't check building codes; scanned-sheet findings are marked at sheet level only |
+| Plan review | Available | Rules over each sheet's notes plus a vision read whose findings are kept only when located and confirmed on a second look. Sheet numbers and titles come from the title block, every flagged sheet says why, and coverage lists what was indexed, examined and checked and what wasn't. The export is an annotated PDF, or a short report when nothing was found. Candidates the rules discarded are shown to administrators only. Always marked for review | Doesn't check building codes; it checks notes, so several kinds of drawing inconsistency go undetected; on scanned sheets, findings are sheet-level and sheet numbers aren't read |
 | Checklist verification | Available | Deterministic checks of an uploaded set against a chosen checklist, with one labelled example checklist; every report requires review | Checks presence, not values; real checklists are deployment data |
 | Multi-step research | Available | Plans a research question, answers each step from its own passages and synthesizes the findings | Corpus only; external search depends on Web Search below |
-| Evidence checks for tables and claims | Available | Program-computed rankings and totals over uploaded tables, a claim-level contract that flags contradicting answers, and content-aware lexical invalidation, each behind its own flag: off by default in this source, turned on in the installed deployment | Direct-document answers and project/revision identity are In development: installed, but nothing routes to or enforces them |
+| Evidence checks for tables and claims | Available | Rankings, totals and percentages over an uploaded table are computed by the program from the complete table; the model's draft is delivered only if it states those figures, otherwise the program's answer is shown. An incomplete or ambiguous table is refused for review. Content-aware lexical invalidation. Each is behind its own flag: off by default in this source, turned on in the installed deployment | Direct-document answers and project/revision identity are In development: installed, but nothing routes to or enforces them |
 | Questions about the system itself | Available | Which models are loaded, what's in the archive, what was uploaded last and what stays private, answered from the system's real state with no model or retrieval | |
 | Review and sign-off | Available | Every result starts `unverified`; approve or reject is bound to a hash of the exact bytes reviewed | |
-| Per-user workspace and model choice | Available | Conversations, uploads, jobs, settings, connected accounts and encrypted secrets scoped to their owner; each user picks an installed model | No per-project access control inside the curated collection |
-| Administration | Available | A single admin console for accounts, the models users may choose, the event log, service health and restarts of named services from a fixed allowlist; invisible to every other user | Loading and unloading models from the console has run only against a stub node |
+| Per-user workspace and model choice | Available | Conversations, uploads, jobs, settings, connected accounts and encrypted secrets scoped to their owner; each conversation keeps the capability it was started in; each user picks an installed model | No per-project access control inside the curated collection; material isn't carried from one capability's conversation to another |
+| Administration | Available | A single admin console for accounts and account requests (archived, never deleted), the models users may choose, a read-only view of the AI-provider setting, the event log, service health and restarts of named services from a fixed allowlist; invisible to every other user | Loading and unloading models from the console has run only against a stub node |
 | Web Search | In development | A separate search airlock and a self-hosted SearXNG adapter, with egress confinement and negative tests; the route answers 503 unless enabled | Standing up SearXNG, wiring the route to it (it still runs a placeholder provider) and offering it in the UI |
 | MCP integrations | In development | A sandboxed stdio transport and a connector probe that starts only deployment-listed commands, initializes and lists tools | Calling tools from a workflow, a real MCP server, and the containment of servers that leave their process group |
 | External AI providers | In development | Opt-in per deployment and per request, with a destination guard against private addresses; reachable through the API | Not offered in the conversation UI; tested only against a mock provider; plain HTTP is not yet refused ([SECURITY.md](SECURITY.md#unresolved-risks)) |
@@ -114,7 +114,7 @@ Settings come from `config/config.<env>.yaml`, selected by `ALIS_CONFIG`. Tracke
 
 ## Development status and known limitations
 
-ALIS is installed and in use on its target hardware, and active development continues. Each model and path has passed its hardware gate once (G1–G5, on synthetic inputs), and the installed releases passed their health checks at installation. **Production readiness is not claimed.** Production may also carry changes that this repository doesn't yet reflect, so this source and the installed release can differ; [VALIDATION.md](VALIDATION.md#source-correspondence) records how they were compared.
+ALIS is installed and in use on its target hardware, and active development continues. The release installed on 2026-11-14 is deployed and healthy: each package was checked against its digest before it was unpacked, every service passed its health check, and the stores were unchanged. **Owner acceptance of that release is open.** The owner's browser testing confirmed the numerical, Plan Review, conversation-isolation, composer and member-security corrections, and found further product issues that are still to be resolved. Each model and path has passed its hardware gate once (G1–G5, on synthetic inputs). **Production readiness is not claimed.** This source corresponds to the installed release; [VALIDATION.md](VALIDATION.md#source-correspondence) records how they were compared and where they differ.
 
 The limitations that matter most:
 
@@ -122,7 +122,7 @@ The limitations that matter most:
 - **Plan review doesn't check building codes**, and checklists check presence, not values.
 - **DWG isn't read**, and DXF is reported, not interpreted.
 - **No per-project access control** inside the curated collection, and retrieval can't tell current from superseded revisions.
-- **Security hardening is incomplete:** session tokens are stored unhashed, the browser keeps its session token in `localStorage`, plain-HTTP access to the UI remains open on the office network until a deployment removes it, and external providers may be reached over plain HTTP. See [SECURITY.md](SECURITY.md#unresolved-risks).
+- **Security hardening is incomplete:** the browser keeps its session token in `localStorage`, plain-HTTP access to the UI remains open on the office network until a deployment removes it, and external providers may be reached over plain HTTP. See [SECURITY.md](SECURITY.md#unresolved-risks).
 - **Not yet validated:** the office LAN path end to end, the Windows shell on a client workstation, independent multi-user security acceptance, and the encrypted backup set.
 - **An interrupted job is reported, not re-run,** and the optional background queue runner should stay off.
 
@@ -130,7 +130,7 @@ The limitations that matter most:
 
 ## Security
 
-The compute node accepts requests only from the front-end host, over a firewall and a fail-closed bearer token; the BFF is bound to loopback; source documents are mounted read-only; and nothing leaves the network unless a deployment turns on external AI providers and a user chooses one for a request. [SECURITY.md](SECURITY.md) separates what the code does, what has been verified on the installation, and what is still open. Report suspected vulnerabilities privately to the repository owner.
+The compute node accepts requests only from the front-end host, over a firewall and a fail-closed bearer token; the BFF is bound to loopback; source documents are mounted read-only; and nothing leaves the network unless a deployment turns on external AI providers and a user chooses one for a request. Web search is off too; once its search backend is connected, search queries would leave the network through the search airlock. [SECURITY.md](SECURITY.md) separates what the code does, what has been verified on the installation, and what is still open. Report suspected vulnerabilities privately to the repository owner.
 
 ## License
 
